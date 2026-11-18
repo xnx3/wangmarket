@@ -55,13 +55,13 @@ public class RestoreTemplateSubmitCheckDataVO extends BaseVO {
 		for (int i = 0; i < paramList.size(); i++) {
 			String key = paramList.get(i);
 			if(key.indexOf("templatePage_") == 0){
-				templatePageNameList.add(key.replace("templatePage_", ""));
+				templatePageNameList.add(key.substring("templatePage_".length()));
 			}else if (key.indexOf("templateVar_") == 0) {
-				templateVarNameList.add(key.replace("templateVar_", ""));
+				templateVarNameList.add(key.substring("templateVar_".length()));
 			}else if (key.indexOf("siteColumn_") == 0) {
-				siteColumnCodeNameList.add(key.replace("siteColumn_", ""));
+				siteColumnCodeNameList.add(key.substring("siteColumn_".length()));
 			}else if (key.indexOf("inputModel_") == 0) {
-				inputModelCodeNameList.add(key.replace("inputModel_", ""));
+				inputModelCodeNameList.add(key.substring("inputModel_".length()));
 			}
 		}
 	}

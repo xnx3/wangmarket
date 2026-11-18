@@ -51,6 +51,15 @@ public class SiteColumnCompare {
 		return updateListInfo;
 	}
 
+	public <T> void compare(String field, T backup, T current, T defaultValue) {
+		T backupValue = backup == null ? defaultValue : backup;
+		T currentValue = current == null ? defaultValue : current;
+		if (!backupValue.equals(currentValue)) {
+			result = 1;
+			updateListInfo.add(field);
+		}
+	}
+
 	public void setUpdateListInfo(List<String> updateListInfo) {
 		this.updateListInfo = updateListInfo;
 	}

@@ -746,21 +746,11 @@ public class TemplateController extends BaseController {
 		
 		//判断导入的模版文件格式，是wscso还是zip格式
 		
-		//判断一下上传文件大小
-		int lengthKB = 0;
-		try {
-			lengthKB = (int) Math.ceil(multipartFile.getInputStream().available()/1024);
-		} catch (IOException e1) {
-			e1.printStackTrace();
-			responseJson(response, BaseVO.FAILURE, "未获取到所导入的文件大小");
-			return;
-		}
-		
 		//获取上传的文件的后缀
 		String fileSuffix = Lang.findFileSuffix(multipartFile.getOriginalFilename()).toLowerCase();
 		if(fileSuffix.equals("wscso")){
 			//wscso的限制在配置文件applilcation.properties的大小以内
-			if(lengthKB > AttachmentUtil.getMaxFileSizeKB()){
+			if(multipartFile.getSize() > AttachmentUtil.getMaxFileSizeKB() * 1024L){
 				//超过
 				responseJson(response, BaseVO.FAILURE, "纯模版文件最大限制"+AttachmentUtil.getMaxFileSizeKB()+"KB以内");
 				return;
@@ -1133,12 +1123,17 @@ public class TemplateController extends BaseController {
 					tpCompare.setResult(1);
 					tpCompare.getUpdateListInfo().add("type");
 				}
+				Short currentMode = tpVOOld.getTemplatePage().getEditMode();
+				if(!tp.getEditMode().equals(currentMode == null ? TemplatePage.EDIT_MODE_VISUAL : currentMode)){
+					tpCompare.setResult(1);
+					tpCompare.getUpdateListInfo().add("editMode");
+				}
 				if(tpVOOld.getTemplatePageData() != null && StringUtil.StringEqual(templatePageBean.getText(), tpVOOld.getTemplatePageData().getText(), true)){
 					//相等
 				}else{
 					tpCompare.setResult(1);
 					tpCompare.getUpdateListInfo().add("text");
-					tpCompare.setCurrentTemplatePageDataText(tpVOOld.getTemplatePageData().getText());
+					tpCompare.setCurrentTemplatePageDataText(tpVOOld.getTemplatePageData() == null ? "" : tpVOOld.getTemplatePageData().getText());
 					tpCompare.setBackupsTemplatePageDataText(templatePageBean.getText());
 				}
 			}
@@ -1168,7 +1163,7 @@ public class TemplateController extends BaseController {
 				}else{
 					tvCompare.setResult(1);
 					tvCompare.getUpdateListInfo().add("text");
-					tvCompare.setCurrentTemplateVarDataText(tvVOOld.getTemplateVarData().getText());
+					tvCompare.setCurrentTemplateVarDataText(tvVOOld.getTemplateVarData() == null ? "" : tvVOOld.getTemplateVarData().getText());
 					tvCompare.setBackupsTemplateVarDataText(templateVarBean.getText());
 				}
 			}
@@ -1191,6 +1186,19 @@ public class TemplateController extends BaseController {
 			}else{
 				//存在
 				scCompare.setCurrentSiteColumn(scOld);
+				scCompare.compare("name", sc.getName(), scOld.getName(), "");
+				scCompare.compare("rank", sc.getRank(), scOld.getRank(), 0);
+				scCompare.compare("listRank", sc.getListRank(), scOld.getListRank(), SiteColumn.LIST_RANK_ADDTIME_ASC);
+				scCompare.compare("editUseHtmlName", sc.getEditUseHtmlName(), scOld.getEditUseHtmlName(), SiteColumn.USED_UNABLE);
+				scCompare.compare("editUseTitlepic", sc.getEditUseTitlepic(), scOld.getEditUseTitlepic(), SiteColumn.USED_UNABLE);
+				scCompare.compare("editUseIntro", sc.getEditUseIntro(), scOld.getEditUseIntro(), SiteColumn.USED_UNABLE);
+				scCompare.compare("editUseText", sc.getEditUseText(), scOld.getEditUseText(), SiteColumn.USED_UNABLE);
+				scCompare.compare("editUseExtendPhotos", sc.getEditUseExtendPhotos(), scOld.getEditUseExtendPhotos(), SiteColumn.USED_UNABLE);
+				scCompare.compare("useGenerateView", sc.getUseGenerateView(), scOld.getUseGenerateView(), SiteColumn.USED_ENABLE);
+				scCompare.compare("adminNewsUsed", sc.getAdminNewsUsed(), scOld.getAdminNewsUsed(), SiteColumn.USED_ENABLE);
+				scCompare.compare("templateCodeColumnUsed", sc.getTemplateCodeColumnUsed(), scOld.getTemplateCodeColumnUsed(), SiteColumn.USED_ENABLE);
+				scCompare.compare("keywords", sc.getKeywords(), scOld.getKeywords(), "");
+				scCompare.compare("description", sc.getDescription(), scOld.getDescription(), "");
 				//进行每项对比，看每项(基础数据)是否有改动
 				if(!StringUtil.StringEqual(sc.getIcon(), scOld.getIcon())){
 					scCompare.setResult(1);
@@ -1301,13 +1309,39 @@ public class TemplateController extends BaseController {
 		
 		//获取用户选择好的要还原的模板的每项
 		RestoreTemplateSubmitCheckDataVO data = new RestoreTemplateSubmitCheckDataVO(paramList);
+		// 先核对本次选择和当前备份，避免过时表单只还原一部分。
+		Map<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage> backupsTemplatePageMap = new HashMap<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage>();
+		for (int i = 0; i < tvo.getTemplatePageList().size(); i++) {
+			com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage tpBean = tvo.getTemplatePageList().get(i);
+			backupsTemplatePageMap.put(tpBean.getTemplatePage().getName(), tpBean);
+		}
+		Map<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplateVar> backupsTemplateVarMap = new HashMap<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplateVar>();
+		for (int i = 0; i < tvo.getTemplateVarList().size(); i++) {
+			com.xnx3.wangmarket.admin.vo.bean.template.TemplateVar tvBean = tvo.getTemplateVarList().get(i);
+			backupsTemplateVarMap.put(tvBean.getTemplateVar().getVarName(), tvBean);
+		}
+		Map<String, InputModel> backupsInputModelMap = new HashMap<String, InputModel>();
+		for (int i = 0; i < tvo.getInputModelList().size(); i++) {
+			InputModel im = tvo.getInputModelList().get(i);
+			backupsInputModelMap.put(im.getCodeName(), im);
+		}
+		Map<String, SiteColumn> backupsSiteColumnMap = new HashMap<String, SiteColumn>();
+		for (int i = 0; i < tvo.getSiteColumnList().size(); i++) {
+			SiteColumn sc = tvo.getSiteColumnList().get(i);
+			backupsSiteColumnMap.put(sc.getCodeName(), sc);
+		}
+		if(!backupsTemplatePageMap.keySet().containsAll(data.getTemplatePageNameList())
+				|| !backupsTemplateVarMap.keySet().containsAll(data.getTemplateVarNameList())
+				|| !backupsInputModelMap.keySet().containsAll(data.getInputModelCodeNameList())
+				|| !backupsSiteColumnMap.keySet().containsAll(data.getSiteColumnCodeNameList())){
+			return error("选中的还原项已失效，请重新预览模板后再提交");
+		}
 	
 		
 		//模板页面
 		if(data.getTemplatePageNameList().size() > 0){
 			Map<String, TemplatePage> templatePageMap = new HashMap<String, TemplatePage>();	//当前网站的模板页面， key：name
 			Map<Integer, TemplatePageData> templatePageDataMap = new HashMap<Integer, TemplatePageData>();	//当前网站的模板页面， key：templatePage.id
-			Map<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage> backupsTemplatePageMap = new HashMap<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage>();	//要还原的备份的模板内容，之后用到时直接从map取   key:name
 			
 			//若是制定了还原模板页面，则先从数据库中将其获取到最新信息
 			//模版名字检索，是否是使用的导入的模版，若是使用的导入的模版，则只列出导入的模版页面
@@ -1328,11 +1362,6 @@ public class TemplateController extends BaseController {
 				templatePageDataMap.put(tpd.getId(), tpd);
 			}
 			
-			//将要还原的备份信息，list转化为map，方便取
-			for (int i = 0; i < tvo.getTemplatePageList().size(); i++) {
-				com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage tpBean = tvo.getTemplatePageList().get(i);
-				backupsTemplatePageMap.put(tpBean.getTemplatePage().getName(), tpBean);
-			}
 			
 			//进行备份的还原操作
 			for (int i = 0; i < data.getTemplatePageNameList().size(); i++) {
@@ -1350,6 +1379,7 @@ public class TemplateController extends BaseController {
 				}
 				tp.setRemark(filter(backupsTp.getRemark()));
 				tp.setType(backupsTp.getType());
+				tp.setEditMode(backupsTp.getEditMode());
 				sqlService.save(tp);
 				if(tp.getId() != null && tp.getId() > 0){
 					//模板页面属性保存成功，再保存内容数据
@@ -1372,7 +1402,6 @@ public class TemplateController extends BaseController {
 		if(data.getTemplateVarNameList().size() > 0){
 			Map<String, TemplateVar> templateVarMap = new HashMap<String, TemplateVar>();	//当前网站的模板变量， key：varName
 			Map<Integer, TemplateVarData> templateVarDataMap = new HashMap<Integer, TemplateVarData>();	//当前网站的模板变量， key：templateVar.id
-			Map<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplateVar> backupsTemplateVarMap = new HashMap<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplateVar>();	//要还原的备份的模板变量内容，之后用到时直接从map取   key:varName
 			
 			//若是制定了还原模板变量，则先从数据库中将其获取到最新信息
 			//模版变量的变量名字检索，是否是使用的导入的模版，若是使用的导入的模版，则只列出导入的模版变量
@@ -1393,11 +1422,6 @@ public class TemplateController extends BaseController {
 				templateVarDataMap.put(tvd.getId(), tvd);
 			}
 			
-			//将要还原的备份信息，list转化为map，方便取
-			for (int i = 0; i < tvo.getTemplateVarList().size(); i++) {
-				com.xnx3.wangmarket.admin.vo.bean.template.TemplateVar tvBean = tvo.getTemplateVarList().get(i);
-				backupsTemplateVarMap.put(tvBean.getTemplateVar().getVarName(), tvBean);
-			}
 			
 			//进行备份的还原操作
 			for (int i = 0; i < data.getTemplateVarNameList().size(); i++) {
@@ -1442,7 +1466,6 @@ public class TemplateController extends BaseController {
 		//输入模型
 		if(data.getInputModelCodeNameList().size() > 0){
 			Map<String, InputModel> inputModelMap = new HashMap<String, InputModel>();	//当前网站的输入模型， key：codeName
-			Map<String, InputModel> backupsInputModelMap = new HashMap<String, InputModel>();	//要还原的备份的输入模型，之后用到时直接从map取   key:codeName
 			
 			//若是指定了还原输入模型，则先从数据库中将其获取到最新信息
 			List<InputModel> inputModelList = sqlService.findBySqlQuery("SELECT * FROM input_model WHERE siteid = " + site.getId(), InputModel.class);
@@ -1453,11 +1476,6 @@ public class TemplateController extends BaseController {
 				inputModelMap.put(im.getCodeName(), im);
 			}
 			
-			//将要还原的备份信息，list转化为map，方便取
-			for (int i = 0; i < tvo.getInputModelList().size(); i++) {
-				InputModel im = tvo.getInputModelList().get(i);
-				backupsInputModelMap.put(im.getCodeName(), im);
-			}
 			
 			//进行备份的还原操作
 			for (int i = 0; i < data.getInputModelCodeNameList().size(); i++) {
@@ -1483,7 +1501,6 @@ public class TemplateController extends BaseController {
 		//网站栏目
 		if(data.getSiteColumnCodeNameList().size() > 0){
 			Map<String, SiteColumn> siteColumnMap = new HashMap<String, SiteColumn>();	//当前网站的栏目， key：codeName
-			Map<String, SiteColumn> backupsSiteColumnMap = new HashMap<String, SiteColumn>();	//要还原的备份的栏目，之后用到时直接从map取   key:codeName
 			
 			//若是制定了还原栏目，则先从数据库中将其获取到最新信息
 			List<SiteColumn> siteColumnList = sqlService.findBySqlQuery("SELECT * FROM site_column WHERE siteid = " + site.getId(), SiteColumn.class);
@@ -1494,11 +1511,6 @@ public class TemplateController extends BaseController {
 				siteColumnMap.put(sc.getCodeName(), sc);
 			}
 			
-			//将要还原的备份信息，list转化为map，方便取
-			for (int i = 0; i < tvo.getSiteColumnList().size(); i++) {
-				SiteColumn sc = tvo.getSiteColumnList().get(i);
-				backupsSiteColumnMap.put(sc.getCodeName(), sc);
-			}
 			
 			//进行备份的还原操作
 			for (int i = 0; i < data.getSiteColumnCodeNameList().size(); i++) {
@@ -1522,6 +1534,17 @@ public class TemplateController extends BaseController {
 				sc.setName(filter(backupsSc.getName()));
 				sc.setParentCodeName(filter(backupsSc.getParentCodeName()));
 				sc.setRank(backupsSc.getRank());
+				sc.setListRank(backupsSc.getListRank());
+				sc.setEditUseHtmlName(backupsSc.getEditUseHtmlName());
+				sc.setEditUseTitlepic(backupsSc.getEditUseTitlepic());
+				sc.setEditUseIntro(backupsSc.getEditUseIntro());
+				sc.setEditUseText(backupsSc.getEditUseText());
+				sc.setEditUseExtendPhotos(backupsSc.getEditUseExtendPhotos());
+				sc.setUseGenerateView(backupsSc.getUseGenerateView());
+				sc.setAdminNewsUsed(backupsSc.getAdminNewsUsed());
+				sc.setTemplateCodeColumnUsed(backupsSc.getTemplateCodeColumnUsed());
+				sc.setKeywords(backupsSc.getKeywords());
+				sc.setDescription(backupsSc.getDescription());
 				sc.setTemplatePageListName(filter(backupsSc.getTemplatePageListName()));
 				sc.setTemplatePageViewName(filter(backupsSc.getTemplatePageViewName()));
 				sc.setType(backupsSc.getType());
@@ -1534,7 +1557,8 @@ public class TemplateController extends BaseController {
 					sc.setEditMode(backupsSc.getEditMode());
 				}
 				sqlService.save(sc);
-				if(isCreate){
+				if(isCreate && (SiteColumn.TYPE_PAGE.equals(sc.getType()) || SiteColumn.TYPE_ALONEPAGE.equals(sc.getType()))
+						&& !SiteColumn.EDIT_MODE_TEMPLATE.equals(sc.getEditMode())){
 					//如果创建新的栏目，那么判断一下，如果是独立页面类型的栏目，还要创建内容页面
 					siteColumnService.createNonePage(sc, site, false);
 				}

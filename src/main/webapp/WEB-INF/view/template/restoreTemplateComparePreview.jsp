@@ -62,6 +62,13 @@ var tipWidth = 'auto';
 //鼠标放上后会弹出修改项的提示，这里是修改项表格的数据填充
 var tableBefore = '<table class="tip_table"><thead><tr><th>修改项</th><th>当前值</th><th>还原为</th></tr></thead><tbody>';
 var tableAfter = '</tbody></table>';
+var columnFieldLabels = {
+	name: '栏目名称', rank: '栏目排序', listRank: '内容排序',
+	editUseHtmlName: 'HTML 命名', editUseTitlepic: '标题图片', editUseIntro: '内容简介',
+	editUseText: '正文', editUseExtendPhotos: '图集', useGenerateView: '生成内容页面',
+	adminNewsUsed: '内容管理显示', templateCodeColumnUsed: '模板栏目显示',
+	keywords: '关键词', description: '描述'
+};
 /**
  * 生成Table表格的tr标签以及其内容
  * @param name 修改项的名字，文字名称
@@ -99,6 +106,8 @@ function generateTableTrTag(name, currentValue, backupsValue){
 								console.log('${updateInfo}');
 								if('${updateInfo}' == 'type'){
 									tableTr = tableTr + generateTableTrTag('页面类型', '${v.currentTemplatePage.type }', '${v.backupsTemplatePage.type }');
+								}else if ('${updateInfo}' == 'editMode') {
+									tableTr = tableTr + generateTableTrTag('编辑模式', '${v.currentTemplatePage.editMode}', '${v.backupsTemplatePage.editMode}');
 								}else if ('${updateInfo}' == 'text') {
 									tableTr = tableTr + generateTableTrTag('页面内容', '${fn:length(v.currentTemplatePageDataText)}字', '${fn:length(v.backupsTemplatePageDataText)}字');
 								}
@@ -190,6 +199,11 @@ function generateTableTrTag(name, currentValue, backupsValue){
 				<span id="siteColumn_${v.backupsSiteColumn.codeName }">
 					<input type="checkbox" value="1" name="siteColumn_${v.backupsSiteColumn.codeName }" title="${v.backupsSiteColumn.name }(${v.backupsSiteColumn.codeName })" <c:if test="${v.result == 0}">disabled</c:if>>
 				</span>
+				<table hidden id="columnChanges_${v.backupsSiteColumn.codeName}"><tbody>
+					<c:forEach items="${v.updateListInfo}" var="field">
+						<tr data-field="${field}"><td></td><td><c:out value="${v.currentSiteColumn[field]}"/></td><td><c:out value="${v.backupsSiteColumn[field]}"/></td></tr>
+					</c:forEach>
+				</tbody></table>
 				<script>
 				$(function(){
 					<c:choose>
@@ -207,7 +221,7 @@ function generateTableTrTag(name, currentValue, backupsValue){
 								case 'inputModelCodeName':
 									tableTr = tableTr + generateTableTrTag('输入模型', '${v.currentSiteColumn.inputModelCodeName }', '${v.backupsSiteColumn.inputModelCodeName }');
 									break;
-								case 'icon':
+								case 'parentCodeName':
 									tableTr = tableTr + generateTableTrTag('父栏目码', '${v.currentSiteColumn.parentCodeName }', '${v.backupsSiteColumn.parentCodeName }');
 									break;
 								case 'listNum':
@@ -226,9 +240,15 @@ function generateTableTrTag(name, currentValue, backupsValue){
 									tableTr = tableTr + generateTableTrTag('详情模板', '${v.currentSiteColumn.templatePageViewName }', '${v.backupsSiteColumn.templatePageViewName }');
 									break;
 								case 'editMode':
-									tableTr = tableTr + generateTableTrTag('编辑模式', '${v.currentSiteColumn.templatePageViewName }', '${v.backupsSiteColumn.templatePageViewName }');
+									tableTr = tableTr + generateTableTrTag('编辑模式', '${v.currentSiteColumn.editMode }', '${v.backupsSiteColumn.editMode }');
 									break;	
 								default:
+									var field = '${updateInfo}';
+									if(columnFieldLabels[field]){
+										var row = $('#columnChanges_${v.backupsSiteColumn.codeName} tr[data-field="' + field + '"]');
+										row.children().first().text(columnFieldLabels[field]);
+										tableTr += row.prop('outerHTML');
+									}
 									break;
 								}
 								
@@ -384,4 +404,4 @@ layui.use(['form', 'layedit', 'laydate'], function(){
 </script>
 
 
-<jsp:include page="/wm/common/foot.jsp"></jsp:include> 
+<jsp:include page="/wm/common/foot.jsp"></jsp:include>

@@ -71,7 +71,7 @@ function getImageGroupValue(){
 //获取当前select的可选值
 function getValueItems(){
 	var v = document.getElementById('valueItems').value;
-	return v.split(/[\s\n]/);
+	return v.split(/\r\n|\r|\n/);
 }
 
 //显示变量值的方式
@@ -135,17 +135,21 @@ function showVarValue(ctype){
 		}
 		
 		try{
-			var optionList = '';
-			var s = getValueItems();
-			for(var i = 0; i< s.length; i++){
-				var vs = s[i].split(":");
-				var sel = '';
-				if(currentValue==vs[0]){
-					sel = ' selected="selected"';
+			var select = document.createElement('select');
+			select.name = 'value';
+			var lines = getValueItems();
+			var selectedValue = document.getElementById('varValue').textContent;
+			for(var i = 0; i < lines.length; i++){
+				var separator = lines[i].indexOf(':');
+				if(separator < 1){
+					continue;
 				}
-				optionList = optionList + '<option value="'+vs[0]+'"' +sel+'>'+vs[1]+'</option>'; 
+				var value = lines[i].substring(0, separator);
+				select.add(new Option(lines[i].substring(separator + 1), value, false, value === selectedValue));
 			}
-			document.getElementById('var_value_div').innerHTML = '<select name="value">'+optionList+'</select>';
+			var container = document.getElementById('var_value_div');
+			container.innerHTML = '';
+			container.appendChild(select);
 		}catch(e){
 			console.log(e);
 			document.getElementById('var_value_div').innerHTML = '下拉数值格式填写错误，解析失败';

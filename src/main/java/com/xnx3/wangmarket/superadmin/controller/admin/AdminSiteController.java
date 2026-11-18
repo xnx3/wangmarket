@@ -72,6 +72,9 @@ public class AdminSiteController extends BaseController {
 	public String view(HttpServletRequest request, Model model,
 			@RequestParam(value = "id", required = true , defaultValue="") int id){
 		Site site = sqlService.findById(Site.class, id);
+		if(site == null){
+			return error(model, "网站不存在");
+		}
 		ActionLogUtil.insert(request, site.getId(), "总管理后台，网站管理,网站详情", site.getName());
 		model.addAttribute("site", site);
 		return "/superadmin/site/view";
@@ -89,6 +92,9 @@ public class AdminSiteController extends BaseController {
 	public BaseVO sitePause(HttpServletRequest request,
 			@RequestParam(value = "siteid", required = true) int siteid){
 		Site site = sqlService.findById(Site.class, siteid);
+		if(site == null){
+			return error("网站不存在");
+		}
 		User user = sqlService.findById(User.class, site.getUserid());
 		if(user == null){
 			return error("用户不存在！");
@@ -126,6 +132,9 @@ public class AdminSiteController extends BaseController {
 	public BaseVO siteRemovePause(HttpServletRequest request,
 			@RequestParam(value = "siteid", required = true) int siteid){
 		Site site = sqlService.findById(Site.class, siteid);
+		if(site == null){
+			return error("网站不存在");
+		}
 		User user = sqlService.findById(User.class, site.getUserid());
 		if(user == null){
 			return error("用户不存在！");

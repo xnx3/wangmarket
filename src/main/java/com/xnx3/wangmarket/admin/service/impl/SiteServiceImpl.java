@@ -147,9 +147,18 @@ public class SiteServiceImpl implements SiteService {
 		//生成内容页面
 		List<News> listNews = sqlDAO.findBySqlQuery("SELECT news.* FROM news WHERE news.siteid = "+site.getId()+" AND news.status = "+News.STATUS_NORMAL+" ORDER BY news.id DESC", News.class);
 		List<NewsData> listNewsData = sqlDAO.findBySqlQuery("SELECT news_data.* FROM news,news_data WHERE news.id = news_data.id AND news.siteid = "+site.getId()+" AND news.status = "+News.STATUS_NORMAL, NewsData.class);
+		Map<Integer, NewsData> dataById = new HashMap<Integer, NewsData>();
+		for(NewsData data : listNewsData){
+			dataById.put(data.getId(), data);
+		}
 		for (int i = 0; i < listNews.size(); i++) {
 			News news = listNews.get(i);
-			NewsData newsData = listNewsData.get(i);
+			NewsData newsData = dataById.get(news.getId());
+			if(newsData == null){
+				BaseVO vo = new BaseVO();
+				vo.setBaseVO(BaseVO.FAILURE, "文章 "+news.getId()+" 缺少正文，无法生成页面");
+				return vo;
+			}
 			newsService.generateViewHtml(site, news,siteColumnMap.get(news.getCid()), new NewsDataBean(newsData), request);
 		}
 		
@@ -194,13 +203,14 @@ public class SiteServiceImpl implements SiteService {
 			generateSitePcIndex(site, aboutUsSiteColumn, NewsSiteColumn, ImagesSiteColumn,siteData);
 			
 			//刷新关于我们的内容模块
-			NewsData ndAU = aboutUsNewsData;
 			try {
 				Thread.sleep(1000);
 			} catch (InterruptedException e1) {
 				e1.printStackTrace();
 			}
-			IndexAboutUs.refreshIndexData(site, aboutUsSiteColumn, aboutUsNews, ndAU.getText());
+			if(aboutUsSiteColumn != null && aboutUsNews != null && aboutUsNewsData != null){
+				IndexAboutUs.refreshIndexData(site, aboutUsSiteColumn, aboutUsNews, aboutUsNewsData.getText());
+			}
 			
 			//拿到新闻、图文的前10条数据
 			List<News> newsList = new ArrayList<News>();
@@ -301,9 +311,11 @@ public class SiteServiceImpl implements SiteService {
 		}
 		
 		//刷新关于我们的内容模块
-		IndexVO  indexVO_aboutus= IndexAboutUs.refreshIndexData(site, aboutUsSiteColumn, aboutUsNews, aboutUsNewsData.getText(), indexHtml);
-		if(indexVO_aboutus.getResult() == IndexVO.SUCCESS){
-			indexHtml = indexVO_aboutus.getText();
+		if(aboutUsSiteColumn != null && aboutUsNews != null && aboutUsNewsData != null){
+			IndexVO indexVO = IndexAboutUs.refreshIndexData(site, aboutUsSiteColumn, aboutUsNews, aboutUsNewsData.getText(), indexHtml);
+			if(indexVO.getResult() == IndexVO.SUCCESS){
+				indexHtml = indexVO.getText();
+			}
 		}
 		
 		//拿到新闻、图文的前10条数据
@@ -1278,7 +1290,7 @@ public class SiteServiceImpl implements SiteService {
 					vo.setRemainTimeString("已到期");
 				}else{
 					vo.setResult(SiteRemainHintVO.FAILURE);
-					vo.setRemainTimeString("还剩<span style=\"font-size: 38px; font-style: oblique; padding: 5px; color:red; padding-right: 12px;\">" + (int)Math.ceil(remain/86400) + "</span>天到期");
+					vo.setRemainTimeString("还剩<span style=\"font-size: 38px; font-style: oblique; padding: 5px; color:red; padding-right: 12px;\">" + (int)Math.ceil(remain/86400.0) + "</span>天到期");
 				}
 			}
 		}

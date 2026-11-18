@@ -551,12 +551,16 @@ public class ColumnController extends BaseController {
 		//记录是否是新增导航栏目
 		boolean addColumn = true;
 		boolean updateName = false;		//是否有过修改名字，若修改了名字了，还要吧内容页面的也一块修改
+		boolean refreshIndexColumn = false;
 		SiteColumn sc = new SiteColumn();
 		String oldCodeName = null;	//旧的栏目代码内容，数据库中原本存储的栏目代码的内容。若为null，则是新增的
 		if(siteColumn.getId() != null && siteColumn.getId() > 0){
 			//修改栏目
 			addColumn = false;
 			sc = sqlService.findById(SiteColumn.class, siteColumn.getId());
+			if(sc == null){
+				return error("要修改的栏目不存在");
+			}
 			if(sc.getSiteid() - site.getId() != 0){
 				vo.setBaseVO(BaseVO.FAILURE, "要修改的栏目不属于您，无权修改");
 				return vo;
@@ -564,6 +568,9 @@ public class ColumnController extends BaseController {
 			if(!sc.getName().equals(name)){
 				updateName = true;
 			}
+			Short newUsed = siteColumn.getUsed() == null ? SiteColumn.USED_ENABLE : siteColumn.getUsed();
+			refreshIndexColumn = updateName || !java.util.Objects.equals(sc.getType(), siteColumn.getType())
+					|| !newUsed.equals(sc.getUsed());
 			oldCodeName = sc.getCodeName();
 		}else{
 			//新增栏目
@@ -628,8 +635,9 @@ public class ColumnController extends BaseController {
 			//只有当使用高级自定义模版时，才会有多极栏目
 			//判断是否更改了父栏目,
 			//如果原本的父栏目代码是为空的，而现在的不为空，又或者他俩不相等，那就是有更改了
-			if(sc.getParentCodeName() == null && siteColumn.getParentCodeName() != null || (!sc.getParentCodeName().equals(siteColumn.getParentCodeName()))){
-				if(siteColumn.getParentCodeName().length() == 0){
+			String parentCode = siteColumn.getParentCodeName();
+			if(parentCode != null && !parentCode.equals(sc.getParentCodeName())){
+				if(parentCode.isEmpty()){
 					//清空，也就是将其设置为一级栏目
 					sc.setParentCodeName("");
 					sc.setParentid(0);
@@ -650,7 +658,11 @@ public class ColumnController extends BaseController {
 							若是新增，那没事。若是修改，得判断当前修改的栏目是否有下级栏目了。
 							若是当前修改的栏目还有下级栏目，此栏目是没法再设定上级栏目的
 						*/
-						if(addColumn == false && sqlService.count("site_column", "WHERE parentid = "+siteColumn.getId()) > 0){
+						if(s.getId().equals(sc.getId()) || (s.getParentid() != null && s.getParentid() > 0)
+								|| (s.getParentCodeName() != null && !s.getParentCodeName().isEmpty())){
+							return error("请选择其他一级栏目作为父栏目");
+						}
+						if(!addColumn && siteColumnService.hasChildren(sc)){
 							return error("目前系统暂时只支持一级子栏目，当前此栏目已经有下级栏目了，无法再作为子栏目");
 						}
 						
@@ -661,8 +673,11 @@ public class ColumnController extends BaseController {
 			}
 			
 			//判断是否更改了当前栏目代码，同父栏目编码的判断。当此栏目的栏目代码有修改时，才会进入以下判断
-			if( (sc.getCodeName() == null && siteColumn.getCodeName() != null) || (sc.getCodeName() != null && siteColumn.getCodeName() == null) || (!sc.getCodeName().equals(siteColumn.getCodeName())) ){
+			if(!sc.getCodeName().equals(siteColumn.getCodeName())){
 				if(siteColumn.getCodeName().length() == 0){
+					if(!addColumn && siteColumnService.hasChildren(sc)){
+						return error("当前栏目有下级栏目，不能清空栏目代码");
+					}
 					sc.setCodeName("");
 				}else{
 					sc.setCodeName(StringUtil.filterXss(siteColumn.getCodeName()));
@@ -679,31 +694,6 @@ public class ColumnController extends BaseController {
 								vo.setBaseVO(BaseVO.FAILURE, "您当前的栏目代码已经有栏目使用了，请换一个吧，网站内栏目代码是唯一的");
 								return vo;
 							}
-						}
-					}
-					
-					//判断当前网站是否是父栏目，如果是父栏目，那么子栏目跟父栏目关联是通过的codeName，这样父栏目codename改变，子栏目的 parentCodename 也要改变
-					if(oldCodeName != null && !oldCodeName.equals(sc.getCodeName())) {
-						//不是新增，且有过改动
-						
-						boolean subColumnFind = false; //false 没有子栏目
-						for (int i = 0; i < sclistCache.size(); i++) {
-							SiteColumn s = sclistCache.get(i);
-							if(s.getParentCodeName().equals(oldCodeName)) {
-								//有，那么要进行改变
-								s.setParentCodeName(sc.getCodeName());
-								subColumnFind = true;
-							}
-						}
-						if(subColumnFind) {
-							//当前栏目是父栏目，有子栏目存在，那么要改变
-							
-							String hql = "update SiteColumn u set u.parentCodeName = :newParentCodeName WHERE u.siteid = "+site.getId()+" AND parentCodeName = :oldParentCodeName";
-					 		Map<String, Object> parameterMap = new HashMap<String, Object>();
-							parameterMap.put("newParentCodeName", com.xnx3.j2ee.util.SafetyUtil.sqlFilter(sc.getCodeName()));
-							parameterMap.put("oldParentCodeName", SafetyUtil.sqlFilter(oldCodeName));
-							int updateParentCodeNameNum = sqlService.executeByHql(hql, parameterMap);
-							//Log.info("updateParentCodeNameNum:"+updateParentCodeNameNum);
 						}
 					}
 					
@@ -736,7 +726,12 @@ public class ColumnController extends BaseController {
 			}
 		}
 
-		sqlService.save(sc);
+		boolean renamedColumn = Func.isCMS(site) && oldCodeName != null && !oldCodeName.equals(sc.getCodeName());
+		if(renamedColumn){
+			siteColumnService.saveRenamedColumn(sc, oldCodeName);
+		}else{
+			sqlService.save(sc);
+		}
 		if(sc.getId() > 0){
 			//如果这个栏目是独立页面，那么判断是否有了这个独立页面，若没有，自动建立一个
 			if(sc.getType() - SiteColumn.TYPE_PAGE == 0 || sc.getType() - SiteColumn.TYPE_ALONEPAGE == 0){
@@ -751,18 +746,11 @@ public class ColumnController extends BaseController {
 			
 			if(Func.isCMS(site)){
 				//高级自定义模版
-				//如果栏目代码有改动了，那么此栏目下的子栏目的parentCodeName也要改动
-				if(oldCodeName != null && !sc.getCodeName().equals(oldCodeName)){
-					//sqlService.executeSql("UPDATE site_column SET parent_code_name = '"+Sql.filter(sc.getCodeName())+"' WHERE parentid = "+sc.getId());
-					String hql = "update SiteColumn u set u.parentCodeName = :newParentCodeName WHERE u.siteid = "+site.getId()+" AND parentid = "+sc.getId();
-			 		Map<String, Object> parameterMap = new HashMap<String, Object>();
-					parameterMap.put("newParentCodeName", com.xnx3.j2ee.util.SafetyUtil.sqlFilter(sc.getCodeName()));
-					int updateParentCodeNameNum = sqlService.executeByHql(hql, parameterMap);
-					//Log.info("updateParentCodeNameNum:"+updateParentCodeNameNum);
+				if(renamedColumn){
+					siteColumnService.refreshCache();
+				}else{
+					siteColumnService.updateSiteColumnByCache(sc);
 				}
-				
-				// //这个栏目改动完毕后，要重新将此栏目加入Session缓存中去
-				siteColumnService.updateSiteColumnByCache(sc);
 			}else{
 				//全自动生成模式的系统模版
 				
@@ -788,7 +776,7 @@ public class ColumnController extends BaseController {
 				new com.xnx3.wangmarket.admin.cache.Site().siteColumn(list,site);
 				
 				//判断是否更改了栏目名字，若是更改了，还要看看首页是否调用了该栏目，还要修改首页的数据
-				if(sc.getName().equals(siteColumn.getName())){
+				if(refreshIndexColumn){
 					//判断该栏目是否在首页出现，若出现过了，还要相应的修改首页的，该栏目的信息
 					Template template = new Template(site);
 					GenerateHTML gh = new GenerateHTML(site);

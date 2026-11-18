@@ -17,6 +17,10 @@ public interface SiteColumnService {
 	 * @param siteid
 	 */
 	public List<SiteColumn> findBySiteid(int siteid);
+
+	public boolean hasChildren(SiteColumn parent);
+
+	public void saveRenamedColumn(SiteColumn column, String oldCode);
 	
 	/**
 	 * 刷新，重新生成新的栏目js排序、js的栏目信息存储 ，重新生成这两个文件：  siteColumn.js   siteColumnRank.js

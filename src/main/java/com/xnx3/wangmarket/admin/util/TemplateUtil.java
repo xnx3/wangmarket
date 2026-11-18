@@ -53,50 +53,22 @@ public class TemplateUtil {
 	 * 更新内存中存储的数据库自定义模版缓存
 	 * @param template 要更新的模版
 	 */
-	public static void updateDatabaseTemplateMap(Template template){
+	public static synchronized void updateDatabaseTemplateMap(Template template){
 		if(template == null){
 			return;
 		}
 		
-		//判断是否是将共享的模版改为私有。也就是相当于从内存中，删除掉某个数据库模版
-		if(template.getIscommon() - Template.ISCOMMON_NO == 0){
-			//确实是改为私有，要从本地模版库中删除
-			
-			//因为是新导入，默认也是私有，先判断一下map中是否为null
-			if(databaseTemplateMapForName.get(template.getName()) != null){
-				databaseTemplateMapForName.remove(template.getName());
-			}
-			if(databaseTemplateMapForType.get(template.getType()) != null && databaseTemplateMapForType.get(template.getType()).get(template.getName()) != null){
-				databaseTemplateMapForType.get(template.getType()).remove(template.getName());
-			}
-
+		String name = template.getName();
+		// 已缓存的对象可能被原地修改，不能用它当前的 type 定位旧分类。
+		for(Map<String, Template> category : databaseTemplateMapForType.values()){
+			category.remove(name);
+		}
+		if(!Template.ISCOMMON_YES.equals(template.getIscommon())){
+			databaseTemplateMapForName.remove(name);
 			return;
 		}
-		
-		//判断 databaseTemplateMap 中是否有存储这个模版了，也就是判断当前是更新，还是添加模版
-		Template temp = databaseTemplateMapForName.get(template.getName());
-		if(temp == null){
-			//不存在，那就是添加模版。直接加入进 databaseTemplateMap
-			databaseTemplateMapForName.put(template.getName(), template);
-			
-			//加入进 databaseTemplateMapForType
-			//判断一下是否有这个一级的key存在，若不存在，择要创建
-			if(databaseTemplateMapForType.get(template.getType()) == null){
-				databaseTemplateMapForType.put(template.getType(), new HashMap<String, Template>());
-			}
-			//将之加入进去
-			databaseTemplateMapForType.get(template.getType()).put(template.getName(), template);
-		}else{
-			//已存在，那就是更新模版数据
-			//直接更新 databaseTemplateMap
-			databaseTemplateMapForName.put(template.getName(), template);
-			
-			//更新 databaseTemplateMapForType
-			//先删除掉原先的template.name
-			databaseTemplateMapForType.get(template.getType()).remove(template.getName());
-			//再将新的加入
-			databaseTemplateMapForType.get(template.getType()).put(template.getName(), template);
-		}
+		databaseTemplateMapForName.put(name, template);
+		databaseTemplateMapForType.computeIfAbsent(template.getType(), type -> new HashMap<>()).put(name, template);
 	}
 	
 	/**
@@ -104,7 +76,7 @@ public class TemplateUtil {
 	 * @param templateType 传入具体的值，若调取全部，则传入 -1
 	 * @return
 	 */
-	public static Map<String,Template> getTemplateList(int templateType){
+	public static synchronized Map<String,Template> getTemplateList(int templateType){
 		Map<String,Template> map = new HashMap<String, Template>();
 		//List<Template> list = null;
 		
@@ -143,7 +115,7 @@ public class TemplateUtil {
 	 * @param name 要取的模版的名字， template.name ，这里只是取云端同步过来的模版
 	 * @return 如果不存在，返回 null
 	 */
-	public static Template getTemplateByName(String name){
+	public static synchronized Template getTemplateByName(String name){
 		//先判断数据库本地是否有这个模版
 		Template template = databaseTemplateMapForName.get(name);
 		if(template == null){

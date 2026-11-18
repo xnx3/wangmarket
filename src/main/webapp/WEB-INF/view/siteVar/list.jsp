@@ -52,8 +52,10 @@
 					<td style="min-width:100px;">${item['title'] }</td>
 					<td class="ignore des_name_class_${isSubAccount}">${item['description'] }</td>
 					<td>
+						<c:choose>
+						<c:when test="${item.type == 'select'}"><c:out value="${item.value}"/></c:when>
+						<c:otherwise>
 						<script>
-							try{ ${item.valueItems} }catch(e){console.log(e);}
 							var type = '${item['type']}';
 							if(type == 'text' || type == 'number'){
 								document.write('<span class="ignore">${item['value']}</span>');
@@ -61,10 +63,10 @@
 								document.write('<a href="${item['value']}" target="_black"><img src="${item['value']}?x-oss-process=image/resize,h_29" style="height:29px; max-width:100px;" /></a>');
 							}else if(type == 'imagegroup'){
 								document.write('图片列表,点修改查看');
-							}else if(type == 'select'){
-								document.write(site_var_${item['name']}['${item['value']}']);
 							}
 						</script>
+						</c:otherwise>
+						</c:choose>
 					</td>
 					<td style="text-align:center; width:140px;">
 						<button onclick="property('${item['name'] }');" class="layui-btn layui-btn-sm property_button_${isSubAccount}"><i class="layui-icon">&#xe614;</i></button>
@@ -152,4 +154,4 @@ function property(name){
 </script>
 
 
-<jsp:include page="/wm/common/foot.jsp"></jsp:include> 
+<jsp:include page="/wm/common/foot.jsp"></jsp:include>

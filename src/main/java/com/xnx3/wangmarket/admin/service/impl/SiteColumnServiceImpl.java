@@ -10,6 +10,7 @@ import java.util.Map;
 import javax.annotation.Resource;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.xnx3.DateUtil;
 import com.xnx3.StringUtil;
@@ -32,6 +33,31 @@ public class SiteColumnServiceImpl implements SiteColumnService {
 
 	public List<SiteColumn> findBySiteid(int siteid) {
 		return sqlDAO.findBySqlQuery("SELECT * FROM site_column WHERE siteid = "+siteid +" ORDER BY rank ASC", SiteColumn.class);
+	}
+
+	// 历史栏目可能仅保存父 ID，模板导入的栏目也可能仅保存父代码。
+	private static final String CHILDREN = " WHERE c.siteid = :siteid AND c.id <> :id "
+				+ "AND ((c.parentid = :id AND (c.parentCodeName IS NULL OR c.parentCodeName = '')) "
+				+ "OR (:code <> '' AND c.parentCodeName = :code))";
+
+	@Override
+	public boolean hasChildren(SiteColumn parent) {
+		return !sqlDAO.getEntityManager().createQuery("SELECT c.id FROM SiteColumn c" + CHILDREN, Integer.class)
+				.setParameter("siteid", parent.getSiteid()).setParameter("id", parent.getId())
+				.setParameter("code", parent.getCodeName()).setMaxResults(1).getResultList().isEmpty();
+	}
+
+	@Override
+	@Transactional
+	public void saveRenamedColumn(SiteColumn column, String oldCode) {
+		sqlDAO.save(column);
+		List<SiteColumn> children = sqlDAO.getEntityManager().createQuery("FROM SiteColumn c" + CHILDREN, SiteColumn.class)
+				.setParameter("siteid", column.getSiteid()).setParameter("id", column.getId())
+				.setParameter("code", oldCode).getResultList();
+		for (SiteColumn child : children) {
+			child.setParentCodeName(column.getCodeName());
+			child.setParentid(column.getId());
+		}
 	}
 
 	public void resetColumnRankAndJs(Site site) {

@@ -34,14 +34,7 @@ public class InitLoadDomainByDB implements com.xnx3.j2ee.pluginManage.interfaces
 			ss.setId(map.get("id") != null? Lang.stringToInt(map.get("id").toString(), 0) : 0);
 			ss.setState((short) (map.get("state") == null ? 1:Lang.stringToInt(map.get("state").toString(), 1)));
 			Object templateIdObj = map.get("template_id");
-			int templateId = 0;
-			if(templateIdObj != null){
-				String ti = templateIdObj.toString();
-				if(ti.length() > 0){
-					templateIdObj = Lang.stringToInt(map.get("template_id").toString(), 0);
-				}
-			}
-			ss.setTemplateId(templateId);
+			ss.setTemplateId(templateIdObj == null ? 0 : Lang.stringToInt(templateIdObj.toString(), 0));
 			
 			if(ss.getDomain() != null && ss.getDomain().length() > 0){
 				G.putDomain(ss.getDomain(), ss);

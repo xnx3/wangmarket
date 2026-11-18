@@ -26,10 +26,7 @@ public class MQBean {
 		return oldValue;
 	}
 	public void setOldValue(String oldValue) {
-		if(oldValue == null){
-			this.oldValue = "";
-		}
-		this.oldValue = oldValue;
+		this.oldValue = oldValue == null || "null".equals(oldValue) ? "" : oldValue;
 	}
 	public SimpleSite getSimpleSite() {
 		return simpleSite;

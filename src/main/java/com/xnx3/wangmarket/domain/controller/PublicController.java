@@ -115,12 +115,9 @@ public class PublicController extends BaseController {
 		
 		//判断网站的状态，冻结的网站将无法访问
 		SimpleSite simpleSite = simpleSiteVO.getSimpleSite();
-		if(simpleSite.getState() != null){
-			if(simpleSite.getState() - Site.STATE_FREEZE == 0){
-				//2为冻结，暂停，此时访问网站会直接到冻结的提示页面
-				model.addAttribute("url", simpleSiteVO.getServerName()+"/"+htmlFile);
-				return "domain/pause";
-			}
+		if(isFrozen(simpleSite)){
+			model.addAttribute("url", simpleSiteVO.getServerName()+"/"+htmlFile);
+			return "domain/pause";
 		}
 		
 		String html = GainSource.get(simpleSite, htmlFile).getText();
@@ -237,6 +234,9 @@ public class PublicController extends BaseController {
 		}else{
 			//访问日志记录
 			alonePageRequestLog(request, "sitemap.xml", simpleSiteVO);
+			if(isFrozen(simpleSiteVO.getSimpleSite())){
+				return error404();
+			}
 			TextBean textBean = GainSource.get(simpleSiteVO.getSimpleSite(), "sitemap.xml");
 			String sitemapXml = textBean.getText();
 			if(sitemapXml == null || sitemapXml.length() == 0){
@@ -268,6 +268,9 @@ public class PublicController extends BaseController {
 		}else{
 			//访问日志记录
 			alonePageRequestLog(request, SafetyUtil.xssFilter(htmlFile), simpleSiteVO);
+			if(isFrozen(simpleSiteVO.getSimpleSite())){
+				return error404();
+			}
 			TextBean textBean = GainSource.get(simpleSiteVO.getSimpleSite(), htmlFile);
 			String content = textBean.getText();
 			if(content == null || content.length() == 0){
@@ -294,6 +297,10 @@ public class PublicController extends BaseController {
 		requestInfo.setUserAgent(request.getHeader("User-Agent"));
 		
 		Log.requestLog(request, requestInfo, simpleSiteVO);
+	}
+
+	private boolean isFrozen(SimpleSite site){
+		return Site.STATE_FREEZE.equals(site.getState());
 	}
 	
 	/**

@@ -360,11 +360,7 @@ public class TemplateServiceImpl implements TemplateService {
 				if(templatePageVO.getTemplatePageData() != null){
 					return templatePageVO.getTemplatePageData().getText();
 				}else{
-					TemplatePageData tpd = sqlDAO.findById(TemplatePageData.class, templatePageVO.getTemplatePage().getId());
-					templatePageVO.setTemplatePageData(tpd);
-					request.getSession().setAttribute(sessionTemplatePageListVO, vo);	//保存缓存
-					
-					return tpd.getText();
+					return getTemplatePageTextByCache(templatePageVO.getTemplatePage().getId().intValue(), request);
 				}
 			}
 		}
@@ -1717,7 +1713,14 @@ public class TemplateServiceImpl implements TemplateService {
 			com.xnx3.wangmarket.admin.entity.TemplateVar templateVar = templateVarList.get(i);
 			TemplateVarVO tvvo = new TemplateVarVO();
 			tvvo.setTemplateVar(templateVar);
-			tvvo.setTemplateVarData(tvdMap.get(templateVar.getId()));
+			TemplateVarData data = tvdMap.get(templateVar.getId());
+			if(data == null){
+				ConsoleUtil.error("模板变量 "+templateVar.getId()+" 缺少内容记录");
+				data = new TemplateVarData();
+				data.setId(templateVar.getId());
+				data.setText("");
+			}
+			tvvo.setTemplateVarData(data);
 			
 			compileMap.put(templateVar.getVarName(), tvvo.getTemplateVarData().getText());
 			templateVarMapForOriginal.put(templateVar.getVarName(), tvvo);

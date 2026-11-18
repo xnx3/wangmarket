@@ -60,10 +60,19 @@ public class TransactionalServiceImpl implements TransactionalService {
 		
 		//我的下级代理信息，要给他转账的代理信息
 		Agency agency = sqlDAO.findById(Agency.class, targetAgencyId);
+		if(agency == null){
+			vo.setBaseVO(BaseVO.FAILURE, "代理不存在");
+			return vo;
+		}
 		
 		if(agency.getParentId() - myAgency.getId() != 0){
 			vo.setBaseVO(BaseVO.FAILURE, "要充值的代理不是您的直属下级，无法充值");
 			ActionLogUtil.insertUpdateDatabase(request, myAgency.getId(), "warn", "给下级代理充值站币："+vo.getInfo());
+			return vo;
+		}
+		User user = sqlDAO.findById(User.class, agency.getUserid());
+		if(user == null){
+			vo.setBaseVO(BaseVO.FAILURE, "代理所属用户不存在");
 			return vo;
 		}
 		
@@ -102,7 +111,6 @@ public class TransactionalServiceImpl implements TransactionalService {
 		SiteSizeChangeLog.xiaofei(myAgency.getName(), "给下级代理"+agency.getName()+"充值站币", ssc.getSiteSizeChange(), myAgency.getSiteSize()+transferSiteSize, myAgency.getSiteSize(), agency.getId(), ip);
 		
 		//记录我下线代理的资金充值记录
-		User user = sqlDAO.findById(User.class, agency.getUserid());
 		SiteSizeChangeLog.chongzhi(user.getId(), user.getUsername(), agency.getName(), "直属上级给充值站币", transferSiteSize, agency.getSiteSize()-transferSiteSize, agency.getSiteSize(), myAgency.getId(), ip);
 		
 		//记录操作日志
@@ -141,8 +149,16 @@ public class TransactionalServiceImpl implements TransactionalService {
 		
 		//我的下级的网站信息，要给他续费的网站信息
 		Site site = sqlDAO.findById(Site.class, siteid);
+		if(site == null){
+			vo.setBaseVO(BaseVO.FAILURE, "网站不存在");
+			return vo;
+		}
 		//我的下级的网站所属人的信息
 		User user = sqlDAO.findById(User.class, site.getUserid());
+		if(user == null){
+			vo.setBaseVO(BaseVO.FAILURE, "网站所属用户不存在");
+			return vo;
+		}
 		if(user.getReferrerid() - myAgency.getUserid() != 0){
 			vo.setBaseVO(BaseVO.FAILURE, "要续费的网站不是您的直属下级，无法续费");
 			ActionLogUtil.insertError(request, "myAgency.id:"+myAgency.getId()+",给我开通的站点续费："+vo.getInfo());
@@ -150,16 +166,18 @@ public class TransactionalServiceImpl implements TransactionalService {
 		}
 		
 		//避免int溢出
-		long expiretime = site.getExpiretime();
-		expiretime = expiretime + (year * 31622400);
-		System.out.println(expiretime);
-		if(expiretime > 2147483647){
+		if(site.getExpiretime() == null){
+			vo.setBaseVO(BaseVO.FAILURE, "网站到期时间未设置");
+			return vo;
+		}
+		long expiretime = site.getExpiretime() + year * 31622400L;
+		if(expiretime > Integer.MAX_VALUE){
 			vo.setBaseVO(BaseVO.FAILURE, "网站往后续费最大可续费到2038年！此年份后将开启全新建站时代。");
 			return vo;
 		}
 		
 		//判断续费后的网站是否超过了10年 ,当前时间 ＋ 3660天
-		if(expiretime > (DateUtil.timeForUnix10() + 316224000)){
+		if(expiretime > DateUtil.timeForUnix10() + 316224000L){
 			vo.setBaseVO(BaseVO.FAILURE, "网站往后续费最大为10年！当前网站已经延期很多年了，不需要在进行延期了");
 			return vo;
 		}
@@ -184,10 +202,10 @@ public class TransactionalServiceImpl implements TransactionalService {
 		ssc.setUserid(myAgency.getUserid());
 		sqlDAO.save(ssc);
 		//记录我的资金消费记录
-		SiteSizeChangeLog.xiaofei(myAgency.getName(), "给网站"+site.getName()+"续费"+year+"年", year, myAgency.getSiteSize()+year, myAgency.getSiteSize(), site.getId(), ip);
+		SiteSizeChangeLog.xiaofei(myAgency.getName(), "给网站"+site.getName()+"续费"+year+"年", ssc.getSiteSizeChange(), ssc.getChangeBefore(), ssc.getChangeAfter(), site.getId(), ip);
 		
 		//网站增加过期时间
-		site.setExpiretime(site.getExpiretime() + (year * 31622400));
+		site.setExpiretime((int)expiretime);
 		sqlDAO.save(site);
 		
 		//到期时间
@@ -282,6 +300,10 @@ public class TransactionalServiceImpl implements TransactionalService {
 	public UserVO regUser(User user, HttpServletRequest request,
 			boolean isAgency) {
 		UserVO baseVO = new UserVO();
+		if(user.getUsername() == null || user.getUsername().isEmpty()){
+			baseVO.setBaseVO(BaseVO.FAILURE, "请填写登录用户名");
+			return baseVO;
+		}
 		if(!com.xnx3.wangmarket.admin.util.StringUtil.isEnglishAndNumber(user.getUsername())) {
 			baseVO.setBaseVO(BaseVO.FAILURE, "用户名只允许输入英文跟数字");
 			return baseVO;
@@ -290,11 +312,6 @@ public class TransactionalServiceImpl implements TransactionalService {
 		user.setUsername(StringUtil.filterXss(user.getUsername()));
 		user.setEmail(SafetyUtil.filter(user.getEmail()));
 		user.setPhone(SafetyUtil.filter(user.getPhone()));
-		
-		//判断用户名、邮箱、手机号是否有其中为空的
-		if(user.getUsername()==null||user.getUsername().equals("")){
-			baseVO.setBaseVO(BaseVO.FAILURE, LanguageUtil.show("user_userNameToLong"));
-		}
 		
 		//判断用户名、邮箱、手机号是否有其中已经注册了，唯一性
 		//判断用户名唯一性

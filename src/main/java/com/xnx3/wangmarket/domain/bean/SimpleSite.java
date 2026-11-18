@@ -93,10 +93,7 @@ public class SimpleSite implements Serializable{
 		return domain;
 	}
 	public void setDomain(String domain) {
-		if(domain.equals("null")){
-			this.domain = "";
-		}
-		this.domain = domain;
+		this.domain = domain == null || "null".equals(domain) ? "" : domain;
 	}
 	public int getClient() {
 		return client;
@@ -110,10 +107,7 @@ public class SimpleSite implements Serializable{
 	}
 
 	public void setBindDomain(String bindDomain) {
-		if(bindDomain.equals("null")){
-			this.bindDomain = "";
-		}
-		this.bindDomain = bindDomain;
+		this.bindDomain = bindDomain == null || "null".equals(bindDomain) ? "" : bindDomain;
 	}
 	
 	@Column(name = "template_id")

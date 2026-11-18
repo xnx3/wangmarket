@@ -92,10 +92,7 @@ public class PluginManageController extends BasePluginController {
 		@Override
 		public boolean accept(File dir, String name) {
 			// 根据插件文件夹的指定命名规则进行文件夹的查找
-			if(name.startsWith(pluginId) || name.startsWith(pluginId + "_")) {
-				return true;
-			}
-			return false;
+			return name.equals(pluginId) || name.equals(pluginId + "_domain");
 		}
 	}
 	
@@ -132,7 +129,11 @@ public class PluginManageController extends BasePluginController {
 		/*
 		 * 判断当前网市场版本是否满足插件所支持的网市场最小版本
 		 */
-		int minVersionInt = YunPluginMessageCache.applicationMap.get(pluginId).getWangmarketVersionMin();
+		Application application = YunPluginMessageCache.applicationMap.get(pluginId);
+		if(application == null){
+			return error("云插件库中没有该插件的信息");
+		}
+		int minVersionInt = application.getWangmarketVersionMin();
 		//当前网市场的版本
 		int currentVersionInt = VersionUtil.strToInt(G.VERSION);
 		// 版本过低不能安装
@@ -144,7 +145,6 @@ public class PluginManageController extends BasePluginController {
 		 * 判断安装的插件是否为未经授权用户可以使用插件
 		 */
 		// 如果没有授权并且该插件未经授权用户不可用，向客户提示信息
-		Application application = YunPluginMessageCache.applicationMap.get(pluginId);
 		if(Authorization.copyright) {
 			if(application.getSupportFreeVersion() - 1 != 0) {
 				return error("该插件未经授权用户不可用");
@@ -160,8 +160,11 @@ public class PluginManageController extends BasePluginController {
 		/*
 		 *  比较当前安装和云插件库的插件版本
 		 */
-		// 版本过低不能安装
-		if(currentVersionInt - minVersionInt == 0) {
+		PluginRegister installed = PluginManage.getAllInstallPlugin().get(pluginId);
+		if(installed == null){
+			return error("该插件尚未安装");
+		}
+		if(VersionUtil.strToInt(installed.version()) >= application.getVersion()) {
 			return error("您目前安装已是最新版本，无需更新");
 		}
 		
@@ -481,14 +484,18 @@ public class PluginManageController extends BasePluginController {
 		/*
 		 * 判断当前使用的数据库是否满足插件要求
 		 */
+		Application application = YunPluginMessageCache.applicationMap.get(pluginId);
+		if(application == null){
+			return error("云插件库中没有该插件的信息");
+		}
 		String dataBaseType = applicationContext.getEnvironment().getProperty("spring.datasource.url");
 		if(dataBaseType.indexOf("mysql") > -1) {
-			if(YunPluginMessageCache.applicationMap.get(pluginId).getSupportMysql() == 0) {
+			if(application.getSupportMysql() == 0) {
 				return error("该插件不支持MySQL数据库");
 			}
 		}
 		if(dataBaseType.indexOf("sqlite") > -1) {
-			if(YunPluginMessageCache.applicationMap.get(pluginId).getSupportSqlite() == 0) {
+			if(application.getSupportSqlite() == 0) {
 				return error("该插件不支持Sqlite数据库");
 			}
 		}
@@ -496,7 +503,7 @@ public class PluginManageController extends BasePluginController {
 		/*
 		 * 判断当前网市场版本是否满足插件所支持的网市场最小版本
 		 */
-		int minVersionInt = YunPluginMessageCache.applicationMap.get(pluginId).getWangmarketVersionMin();
+		int minVersionInt = application.getWangmarketVersionMin();
 		//当前网市场的版本
 		int currentVersionInt = VersionUtil.strToInt(G.VERSION);
 		// 版本过低不能安装
@@ -515,7 +522,6 @@ public class PluginManageController extends BasePluginController {
 		 * 判断安装的插件是否为未经授权用户可以使用插件
 		 */
 		// 如果没有授权并且该插件未经授权用户不可用，向客户提示信息
-		Application application = YunPluginMessageCache.applicationMap.get(pluginId);
 		if(Authorization.copyright) {
 			if(application.getSupportFreeVersion() - 1 != 0) {
 				return error("该插件未经授权用户不可用");

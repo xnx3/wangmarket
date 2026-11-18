@@ -5,6 +5,9 @@ import java.util.List;
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.ui.Model;
 import com.xnx3.BaseVO;
 import com.xnx3.FileUtil;
@@ -383,6 +386,7 @@ public class NewsServiceImpl implements NewsService {
 		return n;
 	}
 
+	@Transactional
 	public NewsVO deleteNews(int id, boolean authCheck) {
 		NewsVO baseVO = new NewsVO();
 		if(id == 0){
@@ -414,15 +418,22 @@ public class NewsServiceImpl implements NewsService {
 		}else{
 			//如果siteColumn 为null，那么可能就是栏目已经被删除了，当然，这条信息自然也就可以删除掉的
 		}
-		sqlDAO.delete(news);
-		
 		NewsData newsData = sqlDAO.findById(NewsData.class, id);
-		if(newsData == null){
-			baseVO.setBaseVO(BaseVO.FAILURE, "信息内容不存在");
-			return baseVO;
+		if(newsData != null){
+			sqlDAO.delete(newsData);
 		}
-		sqlDAO.delete(newsData);
+		sqlDAO.delete(news);
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				cleanDeletedNewsFiles(news);
+			}
+		});
+		baseVO.setNews(news);
+		return baseVO;
+	}
 		
+	private void cleanDeletedNewsFiles(News news){
 		// 文件清理集中在服务层执行；清理失败仅记录日志，不影响文章删除结果。
 		com.xnx3.j2ee.vo.BaseVO pictureCleanup = NewsFileUtil.deleteTitlePicture(news);
 		com.xnx3.j2ee.vo.BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(news.getSiteid(), news.getHtmlPageName());
@@ -434,11 +445,8 @@ public class NewsServiceImpl implements NewsService {
 			warnings.append("；HTML 页面未清理：").append(pageCleanup.getInfo());
 		}
 		if(warnings.length() > 0){
-			ConsoleUtil.error("删除文章 " + id + " 后的文件清理提示：" + warnings);
+			ConsoleUtil.error("删除文章 " + news.getId() + " 后的文件清理提示：" + warnings);
 		}
-
-		baseVO.setNews(news);
-		return baseVO;
 	}
 
 	public String setText(String text, Site site) {

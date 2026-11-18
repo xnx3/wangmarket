@@ -364,14 +364,11 @@ public class AgencyUserController extends BaseController {
 			){
 		
 		// 参数合法校验
-		if(contactUsername == null || companyName.trim().equals("")) {
+		if(contactUsername == null || contactUsername.trim().equals("")) {
 			return error("请输入联系人姓名");
 		}
 		if(phone == null || phone.trim().equals("")) {
 			return error("请输入联系人手机号");
-		}
-		if(contactUsername == null || companyName.trim().equals("")) {
-			return error("请输入联系人姓名");
 		}
 		if(address == null || address.trim().equals("")) {
 			return error("请输入公司地址");
@@ -609,13 +606,13 @@ public class AgencyUserController extends BaseController {
 		sql.setSearchTable("user");
 		sql.appendWhere("user.referrerid = "+getUserId()+" AND user.authority = "+SystemUtil.getInt("USER_REG_ROLE"));
 		sql.setSearchColumn(new String[]{"username","email","phone","userid=","isfreeze="});
-		int count = sqlService.count("user", sql.getWhere());
-		Page page = new Page(count, G.PAGE_WAP_NUM, request);
-		sql.setSelectFromAndPage("SELECT site.id,site.name,site.userid, site.company_name, site.phone, site.domain,site.bind_domain,site.expiretime,site.remark, site.attachment_size_have,site.attachment_size, site.news_size_have,site.news_size, user.lasttime, user.username AS userusername, user.phone AS userphone, user.isfreeze AS userisfreeze  FROM site,user", page);
 		sql.appendWhere("user.id = site.userid");
 		if(bind_domain.length() > 0 && !bind_domain.equalsIgnoreCase("null")) {
 			sql.appendWhere("site.bind_domain LIKE '%"+com.xnx3.j2ee.util.SafetyUtil.sqlFilter(bind_domain)+"%'");
 		}
+		int count = sqlService.count("site,user", sql.getWhere());
+		Page page = new Page(count, G.PAGE_WAP_NUM, request);
+		sql.setSelectFromAndPage("SELECT site.id,site.name,site.userid, site.company_name, site.phone, site.domain,site.bind_domain,site.expiretime,site.remark, site.attachment_size_have,site.attachment_size, site.news_size_have,site.news_size, user.lasttime, user.username AS userusername, user.phone AS userphone, user.isfreeze AS userisfreeze  FROM site,user", page);
 		sql.setOrderByField(new String[]{"site.id","site.expiretime","site.addtime"});
 		sql.setDefaultOrderBy("site.expiretime ASC");
 		List<Map<String, Object>> list = sqlService.findMapBySql(sql);
@@ -671,6 +668,9 @@ public class AgencyUserController extends BaseController {
 	public BaseVO sitePause(HttpServletRequest request,
 			@RequestParam(value = "siteid", required = true) int siteid){
 		Site site = sqlService.findById(Site.class, siteid);
+		if(site == null){
+			return error("网站不存在");
+		}
 		User user = sqlService.findById(User.class, site.getUserid());
 		if(user == null){
 			return error("用户不存在！");
@@ -710,6 +710,9 @@ public class AgencyUserController extends BaseController {
 	public BaseVO siteRemovePause(HttpServletRequest request,
 			@RequestParam(value = "siteid", required = true) int siteid){
 		Site site = sqlService.findById(Site.class, siteid);
+		if(site == null){
+			return error("网站不存在");
+		}
 		User user = sqlService.findById(User.class, site.getUserid());
 		if(user == null){
 			return error("用户不存在！");
@@ -798,14 +801,27 @@ public class AgencyUserController extends BaseController {
 		
 		//我的下级的代理信息，要给他延期的，代理的信息
 		Agency subAgency = sqlService.findById(Agency.class, agencyId);
+		if(subAgency == null){
+			return error("代理不存在");
+		}
 		//我的下级代理，所属人的信息
 		User subUser = sqlService.findById(User.class, subAgency.getUserid());
+		if(subUser == null){
+			return error("代理所属用户不存在");
+		}
 		if(subUser.getReferrerid() - myAgency.getUserid() != 0){
 			return error("要延期的代理不是您的直属下级，为其延期失败");
 		}
 		
 		//判断延期后的代理使用期限是否超过了10年 ,当前时间 ＋ 3660天
-		if((subAgency.getExpiretime() + (year * 31622400)) > (DateUtil.timeForUnix10() + 316224000)){
+		if(subAgency.getExpiretime() == null){
+			return error("代理到期时间未设置");
+		}
+		long expiretime = subAgency.getExpiretime() + year * 31622400L;
+		if(expiretime > Integer.MAX_VALUE){
+			return error("代理到期时间超出系统可保存的范围");
+		}
+		if(expiretime > DateUtil.timeForUnix10() + 316224000L){
 			return error("代理资格往后延期的最大期限为10年！");
 		}
 		
@@ -832,7 +848,7 @@ public class AgencyUserController extends BaseController {
 		SiteSizeChangeLog.xiaofei(myAgency.getName(), "给代理"+subAgency.getName()+"延长使用期限"+year+"年", ssc.getSiteSizeChange(), ssc.getChangeBefore(), ssc.getChangeAfter(), ssc.getGoalid(), ip);
 		
 		//对方代理平台延长使用过期时间
-		subAgency.setExpiretime(subAgency.getExpiretime() + (year * 31622400));
+		subAgency.setExpiretime((int)expiretime);
 		sqlService.save(subAgency);
 		
 		//到期时间
@@ -869,6 +885,9 @@ public class AgencyUserController extends BaseController {
 			@RequestParam(value = "agencyId", required = true) int agencyId){
 		//调出子代理的代理信息跟User信息
 		Agency subAgency = sqlService.findById(Agency.class, agencyId);
+		if(subAgency == null){
+			return error("代理不存在");
+		}
 		User subUser = sqlService.findById(User.class, subAgency.getUserid());
 		if(subUser == null){
 			return error("用户不存在！");
@@ -905,6 +924,9 @@ public class AgencyUserController extends BaseController {
 	public BaseVO agencyUnFreeze(HttpServletRequest request,
 			@RequestParam(value = "agencyId", required = true) int agencyId){
 		Agency subAgency = sqlService.findById(Agency.class, agencyId);
+		if(subAgency == null){
+			return error("代理不存在");
+		}
 		User subUser = sqlService.findById(User.class, subAgency.getUserid());
 		if(subUser == null){
 			return error("用户不存在！");

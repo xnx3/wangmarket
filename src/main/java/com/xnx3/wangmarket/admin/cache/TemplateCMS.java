@@ -16,6 +16,7 @@ import com.xnx3.DateUtil;
 import com.xnx3.StringUtil;
 import com.xnx3.j2ee.util.AttachmentUtil;
 import com.xnx3.j2ee.util.ConsoleUtil;
+import com.xnx3.j2ee.util.IpUtil;
 import com.xnx3.j2ee.util.Page;
 import com.xnx3.j2ee.util.SystemUtil;
 import com.xnx3.j2ee.vo.BaseVO;
@@ -27,6 +28,7 @@ import com.xnx3.wangmarket.admin.entity.NewsData;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.entity.SiteColumn;
 import com.xnx3.wangmarket.admin.pluginManage.interfaces.manage.TemplateInterfaceManage;
+import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.util.TemplateUtil;
 import com.xnx3.wangmarket.admin.util.SitePageUtil;
 import com.xnx3.wangmarket.admin.vo.SiteColumnTreeVO;
@@ -259,12 +261,15 @@ public class TemplateCMS {
 	 * 获取当前网站的访问域名，若是绑定顶级域名了，先使用绑定的域名
 	 * @return
 	 */
-	private String getDomain(){
+	private String getSiteHomeUrl(){
 		if(site.getBindDomain() != null && site.getBindDomain().length() > 0){
 			return "http://"+site.getBindDomain();
-		}else{
-			return "http://"+site.getDomain()+".wang.market";
 		}
+		String mainDomain = DomainUtil.getAssignMainDomain();
+		if(mainDomain.isEmpty() || IpUtil.isIp(mainDomain)){
+			return "index.html";
+		}
+		return "http://"+site.getDomain()+"."+mainDomain;
 	}
 	
 	
@@ -786,29 +791,15 @@ public class TemplateCMS {
 			String nextPageUrl;
 			
 			if(upNews == null){
-				if(this.generateUrlRule.equals("code")){
-					//code.html
-					upPage = "<a href=\""+siteColumn.getCodeName()+".html\" target=\"_black\">返回列表</a>";
-					upPageUrl = siteColumn.getCodeName()+".html";
-				}else{
-					//id.html
-					upPage = "<a href=\"lc"+siteColumn.getId()+"_1.html\" target=\"_black\">返回列表</a>";
-					upPageUrl = siteColumn.getId()+"_1.html";
-				}
+				upPageUrl = generateSiteColumnListPageHtmlName(siteColumn, 1)+".html";
+				upPage = "<a href=\""+upPageUrl+"\" target=\"_black\">返回列表</a>";
 			}else{
 				upPage = "<a href=\""+upNews.getHtmlPageName()+".html\" target=\"_black\">"+upNews.getTitle()+"</a>";
 				upPageUrl = upNews.getHtmlPageName()+".html";
 			}
 			if(nextNews == null){
-				if(this.generateUrlRule.equals("code")){
-					//code.html
-					nextPage = "<a href=\""+siteColumn.getCodeName()+".html\" target=\"_black\">返回列表</a>";
-					nextPageUrl = siteColumn.getCodeName()+".html";
-				}else{
-					//id.html
-					nextPage = "<a href=\"lc"+siteColumn.getId()+"_1.html\" target=\"_black\">返回列表</a>";
-					nextPageUrl = siteColumn.getId()+"_1.html";
-				}	
+				nextPageUrl = generateSiteColumnListPageHtmlName(siteColumn, 1)+".html";
+				nextPage = "<a href=\""+nextPageUrl+"\" target=\"_black\">返回列表</a>";
 			}else{
 				nextPage = "<a href=\""+nextNews.getHtmlPageName()+".html\" target=\"_black\">"+nextNews.getTitle()+"</a>";
 				nextPageUrl = nextNews.getHtmlPageName()+".html";
@@ -1113,11 +1104,12 @@ public class TemplateCMS {
 	private String getNewsDataText(NewsDataBean newsDataBean) {
 		String newsDataText = newsDataBean.getText();
 		if(site.getKeywords() != null && site.getKeywords().trim().length() > 0) {
+			String homeUrl = getSiteHomeUrl();
 			String[] keywords = site.getKeywords().split(",");
 			for(int i = 0; i<keywords.length; i++) {
 				String keyword = keywords[i].trim();
 				if(keyword.length() > 0) {
-					newsDataText = Template.replaceAll(newsDataText, keyword, "<a href=\"http://"+site.getBindDomain()+"\" class=\"keyword\">"+keyword+"</a>");
+					newsDataText = Template.replaceAll(newsDataText, keyword, "<a href=\""+homeUrl+"\" class=\"keyword\">"+keyword+"</a>");
 				}
 			}
 		}

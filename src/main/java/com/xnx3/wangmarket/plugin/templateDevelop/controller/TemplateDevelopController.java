@@ -291,6 +291,7 @@ public class TemplateDevelopController extends BasePluginController {
 		template.setType(temp.getType());
 		template.setUsername(temp.getUsername());
 		sqlService.save(template);
+		TemplateUtil.updateDatabaseTemplateMap(template);
 		
 		
 		//使用已经校验的资源及导出目录。

@@ -1,6 +1,7 @@
  package com.xnx3.wangmarket.admin.controller;
 
 import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.util.UriUtils;
 
 import com.xnx3.DateUtil;
 import com.xnx3.Lang;
@@ -902,11 +904,9 @@ public class NewsController extends BaseController {
 	 */
 	@RequestMapping("*.html")
 	public String html(Model model, HttpServletRequest request){
-		String htmlFiles = request.getServletPath();
-		String[] hfs = htmlFiles.split(".");
-		String htmlFile = hfs[0];
-		
-		return redirect("sites/html.do?htmlFile="+htmlFile);
+		String path = request.getServletPath();
+		String htmlFile = path.substring(path.lastIndexOf('/') + 1, path.length() - ".html".length());
+		return redirect("sites/html.do?htmlFile=" + UriUtils.encode(htmlFile, StandardCharsets.UTF_8));
 	}
 	
 

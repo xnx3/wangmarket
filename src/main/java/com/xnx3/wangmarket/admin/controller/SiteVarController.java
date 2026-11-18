@@ -78,28 +78,14 @@ public class SiteVarController extends com.xnx3.wangmarket.admin.controller.Base
 			}
 			
 			
-			if(item.get("valueItems") == null){
-				bean.setValueItems("");
-			}else{
-				bean.setValueItems("");
-				
-				//如果当前变量类型是select的，那么还要生成select的js变量，以显示给用户具体的值的描述
-				if(item.get("type").equals(SiteVar.TYPE_SELECT)){
-					//将其转化为js变量
-					String vi = item.getString("valueItems");
-					String[] vis = vi.split("\r|\n");
-					
-					StringBuffer sb = new StringBuffer();
-					sb.append("var site_var_"+key+" = new Array(); ");
-					if(vis.length > 1 || vis[0].indexOf(":") > 0){
-						for (int i = 0; i < vis.length; i++) {
-							String[] items = vis[i].split(":");
-							if(items.length == 2){
-								sb.append("site_var_"+key+"['"+items[0]+"'] = '"+items[1]+"'; ");
-							}
-						}
+			if(SiteVar.TYPE_SELECT.equals(bean.getType()) && item.get("valueItems") != null){
+				String selected = item.getString("value");
+				for(String line : item.getString("valueItems").split("\r\n|\r|\n")){
+					int separator = line.indexOf(':');
+					if(separator > 0 && line.substring(0, separator).equals(selected)){
+						bean.setValue(line.substring(separator + 1));
+						break;
 					}
-					bean.setValueItems(sb.toString());
 				}
 			}
 			
@@ -201,21 +187,16 @@ public class SiteVarController extends com.xnx3.wangmarket.admin.controller.Base
 			return saveValue(name, value, request);
 		}
 		
-		JSONObject varJson = null;
-		//判断是修改还是新增
-		if(updateName.length() == 0){
-			//新增
-			varJson = new JSONObject();
-		}else{
-			//修改
-			if(!updateName.equals(name.trim())){
-				//修改了变量名字了，那么要把之前的变量删掉，不然会变成两个变量了
-				json.remove(updateName);
-				varJson = new JSONObject();
-			}else{
-				//updateName == name ，那么只是修改了value、或者描述
-				varJson = json.getJSONObject(updateName);
-			}
+		boolean creating = updateName.length() == 0;
+		if(!creating && !json.containsKey(updateName)){
+			return error("要修改的全局变量不存在");
+		}
+		if((creating || !updateName.equals(name)) && json.containsKey(name)){
+			return error("变量名已存在，请使用其他名称");
+		}
+		JSONObject varJson = creating ? new JSONObject() : json.getJSONObject(updateName);
+		if(!creating && !updateName.equals(name)){
+			json.remove(updateName);
 		}
 		
 		varJson.put("description", description);

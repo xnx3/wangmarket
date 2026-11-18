@@ -1,5 +1,6 @@
 package com.xnx3.wangmarket.domain;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -22,10 +23,10 @@ public class G {
 	 * 使用系统赠送的二级域名访问，只要是建立过的网站，都会加入此,持久缓存
 	 * key: domain 二级域名的名字，不含 .wang.market
 	 */
-	public static Map<String, SimpleSite> domainSiteMap = new HashMap<String, SimpleSite>();
+	public static Map<String, SimpleSite> domainSiteMap = Collections.synchronizedMap(new HashMap<String, SimpleSite>());
 	
 	//使用绑定后的域名访问，这里只有绑定域名后才会加入此处,持久缓存
-	public static Map<String, SimpleSite> bindDomainSiteMap = new HashMap<String, SimpleSite>();
+	public static Map<String, SimpleSite> bindDomainSiteMap = Collections.synchronizedMap(new HashMap<String, SimpleSite>());
 	
 	
 	/**

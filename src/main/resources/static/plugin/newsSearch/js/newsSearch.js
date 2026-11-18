@@ -93,24 +93,25 @@ function drawList(list){
 	var content = '';    //结果组合的字符串
 	for(var i=0,l=list.length;i<l;i++){
 		var newsJson = list[i];
-		var newsContent = newsListItemTemplate;
-		// 搜索结果使用文章实际页面名称，未设置自定义名称时回退到文章 ID。
 		var newsHtmlName = newsJson.html_name;
-		if(newsHtmlName == null || newsHtmlName == 'null' || String(newsHtmlName).trim().length == 0){
-			newsHtmlName = newsJson.id;
-		}else{
-			newsHtmlName = String(newsHtmlName).trim();
-		}
-		// 同时兼容旧模板中的 news.id.html 写法，避免已有搜索页面继续链接到旧 ID 地址。
-		newsContent = newsContent.replace(/news.id.html/g, newsHtmlName + '.html');
-		newsContent = newsContent.replace(/news.url/g, newsHtmlName + '.html');
-		newsContent = newsContent.replace(/news.id/g, newsJson.id);
-		newsContent = newsContent.replace(/news.titlepic/g, newsJson.titlepic);
-		newsContent = newsContent.replace(/news.title/g, newsJson.title);
-		newsContent = newsContent.replace(/news.addtime/g, timeLinuxToString(newsJson.addtime));
-		newsContent = newsContent.replace(/news.intro/g, newsJson.intro);
-		newsContent = newsContent.replace(/news.cid/g, newsJson.cid);
-		content = content + newsContent;
+		newsHtmlName = newsHtmlName == null || newsHtmlName == 'null' ? '' : String(newsHtmlName).trim();
+		var url = (newsHtmlName || newsJson.id) + '.html';
+		var fields = {
+			'id.html': url, // 旧模板使用 news.id.html 链接到文章
+			url: url,
+			htmlName: newsHtmlName,
+			id: newsJson.id,
+			titlepic: newsJson.titlepic,
+			title: newsJson.title,
+			addtime: timeLinuxToString(newsJson.addtime),
+			intro: newsJson.intro,
+			cid: newsJson.cid
+		};
+		content += newsListItemTemplate.replace(/news\.(id\.html|url|htmlName|id|titlepic|title|addtime|intro|cid)/g, function(token, key){
+			var value = fields[key] == null ? '' : String(fields[key]);
+			return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+				.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+		});
 	}
 	if(list.length == 0){
 		content = '未搜索到符合的信息';
@@ -153,10 +154,7 @@ function drawPage(page){
     }
     //统计信息
     pageHtml = pageHtml + '<li class="statistics">共'+page.allRecordNumber+'条，'+page.currentPageNumber+'/'+page.lastPageNumber+'页</li>';
-    if(page.allRecordNumber > 0){
-    	//当搜索条数大于0时，才会显示分页跳转
-    	document.getElementById('xnx3_page').innerHTML = '<ul>' + pageHtml + '</ul>';
-    }
+    document.getElementById('xnx3_page').innerHTML = page.allRecordNumber > 0 ? '<ul>' + pageHtml + '</ul>' : '';
 }
 
 //获取URL的GET参数。若没有，返回""
