@@ -157,7 +157,7 @@ layui.upload.render({
 		parent.msg.close();
 		//上传成功返回值，必须为json格式
 		if(res.result == '1'){
-			templateComparePreview();
+			templateComparePreview(res.previewId);
 		}else{
 			layer.msg(res.info, {shade: 2});
 		}
@@ -172,7 +172,7 @@ function getCloudTemplate(){
 	$.post('/template/restoreTemplateByRemote.do', function(data){
 		parent.msg.close();
 		if(data.result == '1'){
-			templateComparePreview();
+			templateComparePreview(data.info);
 	 	}else if(data.result == '0'){
 	 		parent.msg.failure(data.info);
 	 	}else{
@@ -183,13 +183,13 @@ function getCloudTemplate(){
 
 //弹出模版比对窗口，选择要还原的项
 //url:  相对路径，比如 template/restoreTemplateByRemote.do
-function templateComparePreview(){
+function templateComparePreview(previewId){
 	layer.open({
 		type: 2, 
 		title:'还原模版，进行比对', 
 		area: ['800px', '560px'],
 		shadeClose: true, //开启遮罩关闭
-		content: '/template/restoreTemplateComparePreview.do'
+		content: '/template/restoreTemplateComparePreview.do?previewId=' + encodeURIComponent(previewId)
 	});
 }
 </script>

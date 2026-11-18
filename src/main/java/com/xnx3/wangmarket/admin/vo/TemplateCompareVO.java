@@ -16,6 +16,24 @@ import com.xnx3.wangmarket.admin.vo.bean.template.TemplateCompare.TemplateVarCom
  */
 public class TemplateCompareVO extends BaseVO{
 	private TemplateVO buckupsTemplateVO;	//备份的模板的信息
+	private String previewId;
+	private Integer siteId;
+
+	public String getPreviewId() {
+		return previewId;
+	}
+
+	public void setPreviewId(String previewId) {
+		this.previewId = previewId;
+	}
+
+	public Integer getSiteId() {
+		return siteId;
+	}
+
+	public void setSiteId(Integer siteId) {
+		this.siteId = siteId;
+	}
 	
 	/**
 	 	模板页面		

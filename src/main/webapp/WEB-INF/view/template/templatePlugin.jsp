@@ -106,7 +106,7 @@ function useTemplatePlugin(pluginName){
 		$.post('/template/restoreTemplatePluginByRemote.do?pluginName='+pluginName, function(data){
 			msg.close();
 			if(data.result == '1'){
-				templateComparePreview();
+				templateComparePreview(data.info);
 		 	}else if(data.result == '0'){
 		 		parent.msg.failure(data.info);
 		 	}else{
@@ -120,13 +120,13 @@ function useTemplatePlugin(pluginName){
 
 //弹出模版比对窗口，选择要还原的项
 //url:  相对路径，比如 template/restoreTemplateByRemote.do
-function templateComparePreview(){
+function templateComparePreview(previewId){
 	layer.open({
 		type: 2, 
 		title:'导入模版插件', 
 		area: ['800px', '560px'],
 		shadeClose: true, //开启遮罩关闭
-		content: '/template/restoreTemplateComparePreview.do'
+		content: '/template/restoreTemplateComparePreview.do?previewId=' + encodeURIComponent(previewId)
 	});
 }
 

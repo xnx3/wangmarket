@@ -203,13 +203,13 @@
 			<div class="layui-form-item">
 				<label class="layui-form-label" id="keywords_label">Keywords</label>
 				<div class="layui-input-block">
-					<textarea name="keywords" lay-verify="keywords" autocomplete="off" placeholder="限50个字符以内，多个用,分割" class="layui-textarea">${siteColumn.keywords }</textarea>
+					<textarea name="keywords" lay-verify="keywords" autocomplete="off" placeholder="限50个字符以内，多个用,分割" class="layui-textarea"><c:out value="${siteColumn.keywords}"/></textarea>
 				</div>
 			</div>
 			<div class="layui-form-item">
 				<label class="layui-form-label" id="description_label">Description</label>
 				<div class="layui-input-block">
-					<textarea name="description" lay-verify="description" autocomplete="off" placeholder="限200个字符以内" class="layui-textarea">${siteColumn.description }</textarea>
+					<textarea name="description" lay-verify="description" autocomplete="off" placeholder="限200个字符以内" class="layui-textarea"><c:out value="${siteColumn.description}"/></textarea>
 				</div>
 			</div>
 		</div>

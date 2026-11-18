@@ -81,7 +81,8 @@ function generateTableTrTag(name, currentValue, backupsValue){
 }
 </script>
 
-<form class="layui-form" action="">
+<form id="restoreTemplateForm" class="layui-form" action="">
+	<input type="hidden" name="previewId" value="<c:out value='${tcv.previewId}'/>">
 
 	<div class="layui-form-item">
 		<label class="layui-form-label">模板页面</label>
@@ -378,13 +379,13 @@ layui.use(['form', 'layedit', 'laydate'], function(){
 
 	//监听提交
 	form.on('submit(formSubmit)', function(data){
-		var d=$("form").serialize();
-		if(d.length == 0){
+		var restoreForm = $('#restoreTemplateForm');
+		if(!restoreForm.find('input[type="checkbox"]:enabled:checked').length){
 			msg.failure('尚未选择');
 			return false;
 		}
 		msg.loading('还原中');
-		$.post("/template/restoreTemplateSubmit.do", d, function (result) { 
+		$.post("/template/restoreTemplateSubmit.do", restoreForm.serialize(), function (result) {
 			msg.close();
 			var obj = JSON.parse(result);
 			if(obj.result == '1'){

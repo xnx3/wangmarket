@@ -1,6 +1,7 @@
 <%@page import="com.xnx3.j2ee.Global"%>
 <%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
 <%@page import="com.xnx3.wangmarket.admin.G"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c"%>
 <head>
 	<meta charset="utf-8">
 	<meta http-equiv="X-UA-Compatible" content="IE=edge">
@@ -100,13 +101,13 @@
 						<td class="ignore">{siteColumn.keywords}</td>
 						<td>SEO关键字</td>
 						<td>字符串</td>
-						<td class="ignore">${siteColumn.keywords}</td>
+						<td class="ignore"><c:out value="${siteColumn.keywords}"/></td>
 					</tr>
 					<tr>
 						<td class="ignore">{siteColumn.description}</td>
 						<td>SEO描述</td>
 						<td>字符串</td>
-						<td class="ignore">${siteColumn.description}</td>
+						<td class="ignore"><c:out value="${siteColumn.description}"/></td>
 					</tr>
 				</tbody>
 			</table>
@@ -114,4 +115,4 @@
 	</div>
 </body>
 
-<jsp:include page="../common/translate.jsp"></jsp:include> 
+<jsp:include page="../common/translate.jsp"></jsp:include>

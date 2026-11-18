@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import javax.annotation.Resource;
 import javax.persistence.EntityManager;
@@ -96,6 +97,8 @@ import net.sf.json.JSONObject;
 @Controller
 @RequestMapping("/template")
 public class TemplateController extends BaseController {
+	private static final String RESTORE_PREVIEW = "comparePreviewTCV";
+	private static final String EXPIRED_PREVIEW = "还原预览已失效，请重新预览后再提交";
 	@Resource
 	private SqlService sqlService;
 	@PersistenceContext
@@ -958,12 +961,9 @@ public class TemplateController extends BaseController {
 			}else{
 				ActionLogUtil.insert(request, "本地还原模版进行比对预览");
 				
-				//将比对好的存入Session，方便在其他页面直接显示
-				request.getSession().setAttribute("comparePreviewTCV", tcv);
-				request.getSession().setAttribute("comparePreviewTemplateVO", templateVO);
-				
 				json.put("result", BaseVO.SUCCESS);
 				json.put("info", "成功");
+				json.put("previewId", tcv.getPreviewId());
 			}
 		}
 		
@@ -1018,12 +1018,7 @@ public class TemplateController extends BaseController {
 		}
 		
 		ActionLogUtil.insert(request, "云端还原模版进行比对预览");
-		
-		//将比对好的存入Session，方便在其他页面直接显示
-		request.getSession().setAttribute("comparePreviewTCV", tcv);
-		request.getSession().setAttribute("comparePreviewTemplateVO", templateVO);
-		
-		return success();
+		return success(tcv.getPreviewId());
 	}
 	
 	/**
@@ -1031,11 +1026,23 @@ public class TemplateController extends BaseController {
 	 */
 	@RequestMapping("restoreTemplateComparePreview${url.suffix}")
 	public String restoreTemplateComparePreview(HttpServletRequest request, Model model){
-		model.addAttribute("tcv", request.getSession().getAttribute("comparePreviewTCV"));
-		model.addAttribute("templateVO", request.getSession().getAttribute("comparePreviewTemplateVO"));
+		TemplateCompareVO preview = currentRestorePreview(request, getSite());
+		String previewId = request.getParameter("previewId");
+		if(preview == null || (previewId != null && !previewId.equals(preview.getPreviewId()))){
+			return error(model, EXPIRED_PREVIEW);
+		}
+		model.addAttribute("tcv", preview);
 		
 		ActionLogUtil.insert(request, "还原模版进行比对预览，显示对比的弹窗");
 		return "template/restoreTemplateComparePreview";
+	}
+
+	private TemplateCompareVO currentRestorePreview(HttpServletRequest request, Site site){
+		TemplateCompareVO preview = (TemplateCompareVO) request.getSession().getAttribute(RESTORE_PREVIEW);
+		if(site == null || preview == null || preview.getPreviewId() == null || !site.getId().equals(preview.getSiteId())){
+			return null;
+		}
+		return preview;
 	}
 	
 	/**
@@ -1045,10 +1052,11 @@ public class TemplateController extends BaseController {
 	private TemplateCompareVO restoreTemplateCompare(HttpServletRequest request, TemplateVO tvo){
 		TemplateCompareVO templateCompareVO = new TemplateCompareVO();
 		
-		//将用户导入的模板存入Session，以便用户选中要还原的内容后，准备还原时直接取
-		request.getSession().setAttribute("tvo", tvo);
-		
 		Site site = SessionUtil.getSite();
+		if(site == null){
+			templateCompareVO.setBaseVO(BaseVO.FAILURE, "请先选择要还原的网站");
+			return templateCompareVO;
+		}
 		
 		//首先，判断当前模板是否可以还原到当前网站中
 		if(tvo.getPlugin() != null && tvo.getPlugin().length() > 1){
@@ -1280,6 +1288,9 @@ public class TemplateController extends BaseController {
 		//设置还原的模板
 		templateCompareVO.setBuckupsTemplateVO(tvo);
 		ActionLogUtil.insert(request, "diff对比模版");
+		templateCompareVO.setSiteId(site.getId());
+		templateCompareVO.setPreviewId(UUID.randomUUID().toString());
+		request.getSession().setAttribute(RESTORE_PREVIEW, templateCompareVO);
 		
 		return templateCompareVO;
 	}
@@ -1290,15 +1301,12 @@ public class TemplateController extends BaseController {
 	@RequestMapping(value="restoreTemplateSubmit${url.suffix}", method = RequestMethod.POST)
 	@ResponseBody
 	public BaseVO restoreTemplateSubmit(Model model,HttpServletRequest request){
-		ActionLogUtil.insertUpdateDatabase(request, "还原模板，执行还原操作");
-		
 		Site site = getSite();
-		
-		//获取要还原的备份模板数据，从Session中获取
-		TemplateVO tvo = (TemplateVO) request.getSession().getAttribute("tvo");
-		if(tvo == null){
-			return error("出错！要还原的模板数据不存在，可以将您的操作进行问题反馈");
+		TemplateCompareVO preview = currentRestorePreview(request, site);
+		if(preview == null || !preview.getPreviewId().equals(request.getParameter("previewId"))){
+			return error(EXPIRED_PREVIEW);
 		}
+		TemplateVO tvo = preview.getBuckupsTemplateVO();
 		
 		//获取便利选中的项
 		Map<String,String[]> map = (Map<String,String[]>)request.getParameterMap();
@@ -1309,6 +1317,10 @@ public class TemplateController extends BaseController {
 		
 		//获取用户选择好的要还原的模板的每项
 		RestoreTemplateSubmitCheckDataVO data = new RestoreTemplateSubmitCheckDataVO(paramList);
+		if(data.getTemplatePageNameList().isEmpty() && data.getTemplateVarNameList().isEmpty()
+				&& data.getInputModelCodeNameList().isEmpty() && data.getSiteColumnCodeNameList().isEmpty()){
+			return error("请选择要还原的项目");
+		}
 		// 先核对本次选择和当前备份，避免过时表单只还原一部分。
 		Map<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage> backupsTemplatePageMap = new HashMap<String, com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage>();
 		for (int i = 0; i < tvo.getTemplatePageList().size(); i++) {
@@ -1336,6 +1348,7 @@ public class TemplateController extends BaseController {
 				|| !backupsSiteColumnMap.keySet().containsAll(data.getSiteColumnCodeNameList())){
 			return error("选中的还原项已失效，请重新预览模板后再提交");
 		}
+		ActionLogUtil.insertUpdateDatabase(request, "还原模板，执行还原操作");
 	
 		
 		//模板页面
@@ -1673,12 +1686,7 @@ public class TemplateController extends BaseController {
 		}
 		
 		ActionLogUtil.insert(request, "远程云端模版插件");
-		
-		//将比对好的存入Session，方便在其他页面直接显示
-		request.getSession().setAttribute("comparePreviewTCV", tcv);
-		request.getSession().setAttribute("comparePreviewTemplateVO", templateVO);
-		
-		return success();
+		return success(tcv.getPreviewId());
 	}
 	
 
