@@ -1,5 +1,6 @@
 package com.xnx3.wangmarket.domain;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -8,7 +9,6 @@ import org.springframework.stereotype.Component;
 import com.xnx3.Lang;
 import com.xnx3.j2ee.util.ConsoleUtil;
 import com.xnx3.j2ee.util.SpringUtil;
-import com.xnx3.j2ee.util.SystemUtil;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
 
 /**
@@ -17,34 +17,54 @@ import com.xnx3.wangmarket.domain.bean.SimpleSite;
  */
 @Component
 public class InitLoadDomainByDB implements com.xnx3.j2ee.pluginManage.interfaces.DatabaseLoadFinishInterface{
+	private static final Map<Integer, SimpleSite> sitesById = new HashMap<Integer, SimpleSite>();
 	
 	/**
 	 * 启动项目时，进行域名绑定，从数据库中取域名相关数据
 	 */
 	public void domainBind(){
 		ConsoleUtil.log(" domainBind start ... ");
-		List<Map<String, Object>> list = SpringUtil.getSqlService().findMapBySqlQuery("SELECT id,client,domain,bind_domain,state,template_id FROM site");
-		for (int i = 0; i < list.size(); i++) {
-			Map<String, Object> map = list.get(i);
-			
-			SimpleSite ss = new SimpleSite();
-			ss.setBindDomain(map.get("bind_domain") != null? map.get("bind_domain").toString():"");
+		refreshSites(null);
+		ConsoleUtil.info("共缓存二级域名："+G.getDomainSize()+"个， 绑定域名："+G.getBindDomainSize()+"个");
+	}
+
+	// 启动加载和单站刷新共用锁，确保先读出的数据库记录不会在后一个刷新结束后再写回。
+	static synchronized void refreshSites(Integer siteId){
+		String sql = "SELECT id,client,domain,bind_domain,state,template_id FROM site";
+		if(siteId != null){
+			sql += " WHERE id = " + siteId;
+		}
+		List<Map<String, Object>> list = SpringUtil.getSqlService().findMapBySqlQuery(sql);
+		for(Map<String, Object> map : list){
+			int id = Integer.parseInt(map.get("id").toString());
+			String domain = map.get("domain") == null ? "" : map.get("domain").toString();
+			String bindDomain = map.get("bind_domain") == null ? "" : map.get("bind_domain").toString();
+			SimpleSite ss = sitesById.get(id);
+			if(ss == null){
+				ss = new SimpleSite();
+				ss.setSiteid(id);
+				sitesById.put(id, ss);
+			}else{
+				if(!domain.equals(ss.getDomain())){
+					G.domainSiteMap.remove(ss.getDomain(), ss);
+				}
+				if(!bindDomain.equals(ss.getBindDomain())){
+					G.bindDomainSiteMap.remove(ss.getBindDomain(), ss);
+				}
+			}
+			ss.setDomain(domain);
+			ss.setBindDomain(bindDomain);
 			ss.setClient(map.get("client") != null? Lang.stringToInt(map.get("client").toString(), 1):1);
-			ss.setDomain(map.get("domain") != null? map.get("domain").toString():"");
-			ss.setId(map.get("id") != null? Lang.stringToInt(map.get("id").toString(), 0) : 0);
 			ss.setState((short) (map.get("state") == null ? 1:Lang.stringToInt(map.get("state").toString(), 1)));
 			Object templateIdObj = map.get("template_id");
 			ss.setTemplateId(templateIdObj == null ? 0 : Lang.stringToInt(templateIdObj.toString(), 0));
-			
-			if(ss.getDomain() != null && ss.getDomain().length() > 0){
+			if(!ss.getDomain().isEmpty()){
 				G.putDomain(ss.getDomain(), ss);
 			}
-			if(ss.getBindDomain() != null && ss.getBindDomain().length() > 2){
+			if(!ss.getBindDomain().isEmpty()){
 				G.putBindDomain(ss.getBindDomain(), ss);
 			}
 		}
-		
-		ConsoleUtil.info("共缓存二级域名："+G.getDomainSize()+"个， 绑定域名："+G.getBindDomainSize()+"个");
 	}
 
 	@Override

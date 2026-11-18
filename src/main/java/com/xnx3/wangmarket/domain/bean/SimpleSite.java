@@ -12,12 +12,13 @@ import com.xnx3.wangmarket.admin.entity.Site;
  * @author 管雷鸣
  */
 public class SimpleSite implements Serializable{
+	private static final long serialVersionUID = -1285342633378271039L;
 	private int id;				//site.id ，废弃，用 siteid 代替
 	private String domain;
 	private String bindDomain;
 	private int client;
 	private int templateId;
-	private Short state;
+	private volatile Short state;
 	private int siteid;			//site.id 
 	
 	/*
@@ -93,7 +94,7 @@ public class SimpleSite implements Serializable{
 		return domain;
 	}
 	public void setDomain(String domain) {
-		this.domain = domain == null || "null".equals(domain) ? "" : domain;
+		this.domain = domain == null ? "" : domain;
 	}
 	public int getClient() {
 		return client;
