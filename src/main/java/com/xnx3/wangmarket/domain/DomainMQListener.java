@@ -25,7 +25,8 @@ public class DomainMQListener {
 				JSONObject json = JSONObject.fromObject(content);
 				int type = json.getInt("type");
 				if(type != MQBean.TYPE_BIND_DOMAIN && type != MQBean.TYPE_DOMAIN
-						&& type != MQBean.TYPE_STATE && type != MQBean.TYPE_NEW_SITE){
+						&& type != MQBean.TYPE_STATE && type != MQBean.TYPE_NEW_SITE
+						&& type != MQBean.TYPE_EXPIRETIME){
 					return;
 				}
 				int siteId = json.getJSONObject("simpleSite").getInt("id");

@@ -30,6 +30,8 @@ import com.xnx3.wangmarket.agencyadmin.entity.SiteSizeChange;
 import com.xnx3.wangmarket.agencyadmin.service.TransactionalService;
 import com.xnx3.wangmarket.agencyadmin.util.SessionUtil;
 import com.xnx3.wangmarket.agencyadmin.util.SiteSizeChangeLog;
+import com.xnx3.wangmarket.domain.bean.MQBean;
+import com.xnx3.wangmarket.domain.bean.SimpleSite;
 
 @Service("transactionalService")
 @Transactional
@@ -207,6 +209,11 @@ public class TransactionalServiceImpl implements TransactionalService {
 		//网站增加过期时间
 		site.setExpiretime((int)expiretime);
 		sqlDAO.save(site);
+
+		MQBean mqBean = new MQBean();
+		mqBean.setType(MQBean.TYPE_EXPIRETIME);
+		mqBean.setSimpleSite(new SimpleSite(site));
+		siteService.updateDomainServers(mqBean);
 		
 		//到期时间
 		String daoqishijian = "";
