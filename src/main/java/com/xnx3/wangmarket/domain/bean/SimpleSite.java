@@ -19,6 +19,7 @@ public class SimpleSite implements Serializable{
 	private int client;
 	private int templateId;
 	private volatile Short state;
+	private volatile Integer expiretime;
 	private int siteid;			//site.id 
 	
 	/*
@@ -49,6 +50,7 @@ public class SimpleSite implements Serializable{
 				templateId = 0;
 			}
 			state = site.getState();
+			expiretime = site.getExpiretime();
 		}
 	}
 	
@@ -67,6 +69,7 @@ public class SimpleSite implements Serializable{
 		this.id = originalSimpleSite.getId();
 		this.plugin = originalSimpleSite.getPlugin();
 		this.state = originalSimpleSite.getState();
+		this.expiretime = originalSimpleSite.getExpiretime();
 		this.templateId = originalSimpleSite.getTemplateId();
 		this.siteid = this.id;
 		
@@ -127,6 +130,14 @@ public class SimpleSite implements Serializable{
 
 	public void setState(Short state) {
 		this.state = state;
+	}
+
+	public Integer getExpiretime() {
+		return expiretime;
+	}
+
+	public void setExpiretime(Integer expiretime) {
+		this.expiretime = expiretime;
 	}
 
 	/**

@@ -113,9 +113,10 @@ public class PublicController extends BaseController {
 		requestInfo.setUserAgent(request.getHeader("User-Agent"));
 		Log.requestLog(request, requestInfo, simpleSiteVO);
 		
-		//判断网站的状态，冻结的网站将无法访问
+		// 网站冻结或到期后暂停访问
 		SimpleSite simpleSite = simpleSiteVO.getSimpleSite();
-		if(isFrozen(simpleSite)){
+		if(isSiteUnavailable(simpleSite)){
+			response.setHeader("Cache-Control", "no-store");
 			model.addAttribute("url", simpleSiteVO.getServerName()+"/"+htmlFile);
 			return "domain/pause";
 		}
@@ -234,7 +235,8 @@ public class PublicController extends BaseController {
 		}else{
 			//访问日志记录
 			alonePageRequestLog(request, "sitemap.xml", simpleSiteVO);
-			if(isFrozen(simpleSiteVO.getSimpleSite())){
+			if(isSiteUnavailable(simpleSiteVO.getSimpleSite())){
+				response.setHeader("Cache-Control", "no-store");
 				return error404();
 			}
 			TextBean textBean = GainSource.get(simpleSiteVO.getSimpleSite(), "sitemap.xml");
@@ -268,7 +270,8 @@ public class PublicController extends BaseController {
 		}else{
 			//访问日志记录
 			alonePageRequestLog(request, SafetyUtil.xssFilter(htmlFile), simpleSiteVO);
-			if(isFrozen(simpleSiteVO.getSimpleSite())){
+			if(isSiteUnavailable(simpleSiteVO.getSimpleSite())){
+				response.setHeader("Cache-Control", "no-store");
 				return error404();
 			}
 			TextBean textBean = GainSource.get(simpleSiteVO.getSimpleSite(), htmlFile);
@@ -299,8 +302,10 @@ public class PublicController extends BaseController {
 		Log.requestLog(request, requestInfo, simpleSiteVO);
 	}
 
-	private boolean isFrozen(SimpleSite site){
-		return Site.STATE_FREEZE.equals(site.getState());
+	private boolean isSiteUnavailable(SimpleSite site){
+		Integer expiretime = site.getExpiretime();
+		return Site.STATE_FREEZE.equals(site.getState())
+				|| (expiretime != null && expiretime > 0 && expiretime <= DateUtil.timeForUnix10());
 	}
 	
 	/**

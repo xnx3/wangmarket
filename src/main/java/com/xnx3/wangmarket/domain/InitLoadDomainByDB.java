@@ -30,7 +30,7 @@ public class InitLoadDomainByDB implements com.xnx3.j2ee.pluginManage.interfaces
 
 	// 启动加载和单站刷新共用锁，确保先读出的数据库记录不会在后一个刷新结束后再写回。
 	static synchronized void refreshSites(Integer siteId){
-		String sql = "SELECT id,client,domain,bind_domain,state,template_id FROM site";
+		String sql = "SELECT id,client,domain,bind_domain,state,template_id,expiretime FROM site";
 		if(siteId != null){
 			sql += " WHERE id = " + siteId;
 		}
@@ -56,6 +56,8 @@ public class InitLoadDomainByDB implements com.xnx3.j2ee.pluginManage.interfaces
 			ss.setBindDomain(bindDomain);
 			ss.setClient(map.get("client") != null? Lang.stringToInt(map.get("client").toString(), 1):1);
 			ss.setState((short) (map.get("state") == null ? 1:Lang.stringToInt(map.get("state").toString(), 1)));
+			Object expiretime = map.get("expiretime");
+			ss.setExpiretime(expiretime == null ? null : Lang.stringToInt(expiretime.toString(), 0));
 			Object templateIdObj = map.get("template_id");
 			ss.setTemplateId(templateIdObj == null ? 0 : Lang.stringToInt(templateIdObj.toString(), 0));
 			if(!ss.getDomain().isEmpty()){
