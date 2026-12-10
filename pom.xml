@@ -214,6 +214,12 @@
 	        <scope>system</scope>  
     	  	<systemPath>${project.basedir}/src/main/webapp/WEB-INF/lib/wangmarket.plugin.HtmlVisualEditor-3.0.2.jar</systemPath>
 	    </dependency>
+	    <dependency>
+	        <groupId>junit</groupId>
+	        <artifactId>junit</artifactId>
+	        <version>4.13.2</version>
+	        <scope>test</scope>
+	    </dependency>
 	    
 	    
 	</dependencies>
