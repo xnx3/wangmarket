@@ -85,6 +85,7 @@ import com.xnx3.wangmarket.admin.vo.bean.template.TemplateCompare.TemplateVarCom
 import com.xnx3.wangmarket.agencyadmin.entity.AgencyData;
 import com.xnx3.wangmarket.domain.CleanIOCacheMQListener;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
+import com.xnx3.wangmarket.system.DeploymentMode;
 
 import cn.zvo.http.Http;
 import cn.zvo.http.Response;
@@ -886,9 +887,8 @@ public class TemplateController extends BaseController {
 			return vo;
 		}
 		
-		if(AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
-			//如果使用的是本地存储，那么不需要走缓存，这层缓存是为云存储准备的，避免被ddos穿透到云存储
-		}else {
+		// 同机模式的云存储由 Java 前台缓存，分离部署的页面已由公网机直接读取。
+		if(!DeploymentMode.isSeparated() && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
 			SimpleSite simpleSite = new SimpleSite(getSite());
 			String content = new com.xnx3.wangmarket.domain.bean.PluginMQ(com.xnx3.wangmarket.admin.util.SessionUtil.getSite()).jsonAppend(net.sf.json.JSONObject.fromObject(com.xnx3.j2ee.util.EntityUtil.entityToMap(simpleSite))).toString();
 			com.xnx3.wangmarket.domain.mq.DomainMQ.send(CleanIOCacheMQListener.CLEAN_IO_CACHE_MQ_NAME, content);

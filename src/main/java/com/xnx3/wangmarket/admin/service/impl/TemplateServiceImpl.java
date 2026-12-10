@@ -60,6 +60,7 @@ import com.xnx3.wangmarket.admin.vo.TemplateVO;
 import com.xnx3.wangmarket.admin.vo.TemplateVarAndDataMapVO;
 import com.xnx3.wangmarket.admin.vo.TemplateVarListVO;
 import com.xnx3.wangmarket.admin.vo.TemplateVarVO;
+import com.xnx3.wangmarket.system.DeploymentMode;
 
 import net.sf.json.JSONObject;
 
@@ -1163,24 +1164,23 @@ public class TemplateServiceImpl implements TemplateService {
 	 * @param site 如果不传入，则是使用Session缓存的,， 如果传入，则是某个网站操作其他的网站生成，都是从数据库读取的
 	 */
 	public GenerateSiteVO generateSiteHTML(HttpServletRequest request, Site site){
-		GenerateSiteVO vo = new GenerateSiteVO();
-		boolean useDatabase = false;	//是否是从数据库中取数据，false不从数据库取，从缓存取。 true从数据库中取。这种情况是操作别人的网站时 
-		if(site == null){
-			site = SessionUtil.getSite();
-			useDatabase = false;
-		}else{
-			useDatabase = true;
-		}
-		
-		if(site == null){
+		boolean useDatabase = site != null;
+		Site currentSite = useDatabase ? site : SessionUtil.getSite();
+		if(currentSite == null){
+			GenerateSiteVO vo = new GenerateSiteVO();
 			vo.setBaseVO(BaseVO.FAILURE, "尚未登陆");
 			return vo;
+		}
+		// 两种模式共用页面生成逻辑，只在整站输出与发布入口选择实现。
+		if(DeploymentMode.isSeparated()){
+			return SeparatedSitePublisher.publish(currentSite,
+					output -> generateSiteHTML(request, currentSite, useDatabase, output));
 		}
 		
 		//生成的网站信息存放
 		GenerateHtmlInterface generateHtmlInterface = null;
 		try {
-			generateHtmlInterface = GenerateHtmlStorateInterfaceManage.getGenerateHtmlInterfaceImpl(request, site);
+			generateHtmlInterface = GenerateHtmlStorateInterfaceManage.getGenerateHtmlInterfaceImpl(request, currentSite);
 		} catch (InstantiationException | IllegalAccessException | NoSuchMethodException | SecurityException
 				| IllegalArgumentException | InvocationTargetException e) {
 			e.printStackTrace();
@@ -1188,8 +1188,15 @@ public class TemplateServiceImpl implements TemplateService {
 		//如果没有插件，或者插件没有实现，那么赋予默认方式，AttachmentUtil方式
 		if(generateHtmlInterface == null) {
 			System.out.println("generateHtmlInterface == null");
-			generateHtmlInterface = new DefaultGenerateHtmlInterfaceImpl(site);
+			generateHtmlInterface = new DefaultGenerateHtmlInterfaceImpl(currentSite);
 		}
+		return generateSiteHTML(request, currentSite, useDatabase, generateHtmlInterface);
+	}
+
+	/** 生成整站页面，调用方决定生成结果的存储位置。 */
+	private GenerateSiteVO generateSiteHTML(HttpServletRequest request, Site site, boolean useDatabase,
+			GenerateHtmlInterface generateHtmlInterface){
+		GenerateSiteVO vo = new GenerateSiteVO();
 		ConsoleUtil.log(generateHtmlInterface.toString());
 		
 //		//判断html存储方式
