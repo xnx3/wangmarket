@@ -1,6 +1,6 @@
 package com.xnx3.wangmarket.system;
 
-import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -8,26 +8,26 @@ import org.junit.Test;
 
 import com.xnx3.wangmarket.admin.entity.Site;
 
-public class DeploymentModeTest {
+public class PublishUtilTest {
 	@Test
 	public void defaultsToCombinedWhenSettingIsMissing() {
-		assertFalse(DeploymentMode.parseMode(null));
+		assertEquals(PublishUtil.TYPE_WANGMARKET, PublishUtil.parseDefaultPublishType(null));
 	}
 
 	@Test
 	public void selectsCombinedMode() {
-		assertFalse(DeploymentMode.parseMode("combined"));
+		assertEquals(PublishUtil.TYPE_WANGMARKET, PublishUtil.parseDefaultPublishType("combined"));
 	}
 
 	@Test
 	public void selectsSeparatedMode() {
-		assertTrue(DeploymentMode.parseMode("separated"));
+		assertEquals(PublishUtil.TYPE_SEO, PublishUtil.parseDefaultPublishType("separated"));
 	}
 
 	@Test
 	public void rejectsUnknownMode() {
 		IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-				() -> DeploymentMode.parseMode("seperated"));
+				() -> PublishUtil.parseDefaultPublishType("seperated"));
 		assertTrue(error.getMessage().contains("wangmarket.deployment.mode"));
 		assertTrue(error.getMessage().contains("combined"));
 		assertTrue(error.getMessage().contains("separated"));
@@ -35,7 +35,7 @@ public class DeploymentModeTest {
 
 	@Test
 	public void rejectsEmptyMode() {
-		assertThrows(IllegalArgumentException.class, () -> DeploymentMode.parseMode(""));
+		assertThrows(IllegalArgumentException.class, () -> PublishUtil.parseDefaultPublishType(""));
 	}
 
 	@Test
@@ -43,9 +43,8 @@ public class DeploymentModeTest {
 		Site site = new Site();
 		for (String storageType : new String[] {null, "", Site.GENERATE_HTML_STORAGE_TYPE_DEFAULT}) {
 			site.setGenerateHtmlStorageType(storageType);
-			assertFalse(DeploymentMode.hasCustomPublishTarget(site));
-			assertFalse(DeploymentMode.usesSeoPublisher(site, false));
-			assertTrue(DeploymentMode.usesSeoPublisher(site, true));
+			assertEquals(PublishUtil.TYPE_WANGMARKET, PublishUtil.getPublishType(site, PublishUtil.TYPE_WANGMARKET));
+			assertEquals(PublishUtil.TYPE_SEO, PublishUtil.getPublishType(site, PublishUtil.TYPE_SEO));
 		}
 	}
 
@@ -56,9 +55,8 @@ public class DeploymentModeTest {
 				Site.GENERATE_HTML_STORAGE_TYPE_FTP, Site.GENERATE_HTML_STORAGE_TYPE_OBS,
 				Site.GENERATE_HTML_STORAGE_TYPE_LOCAL, "oss"}) {
 			site.setGenerateHtmlStorageType(storageType);
-			assertTrue(DeploymentMode.hasCustomPublishTarget(site));
-			assertFalse(DeploymentMode.usesSeoPublisher(site, false));
-			assertFalse(DeploymentMode.usesSeoPublisher(site, true));
+			assertEquals(PublishUtil.TYPE_CUSTOM, PublishUtil.getPublishType(site, PublishUtil.TYPE_WANGMARKET));
+			assertEquals(PublishUtil.TYPE_CUSTOM, PublishUtil.getPublishType(site, PublishUtil.TYPE_SEO));
 		}
 	}
 }

@@ -60,7 +60,7 @@ import com.xnx3.wangmarket.admin.vo.TemplateVO;
 import com.xnx3.wangmarket.admin.vo.TemplateVarAndDataMapVO;
 import com.xnx3.wangmarket.admin.vo.TemplateVarListVO;
 import com.xnx3.wangmarket.admin.vo.TemplateVarVO;
-import com.xnx3.wangmarket.system.DeploymentMode;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 import net.sf.json.JSONObject;
 
@@ -1171,8 +1171,8 @@ public class TemplateServiceImpl implements TemplateService {
 			vo.setBaseVO(BaseVO.FAILURE, "尚未登陆");
 			return vo;
 		}
-		// 自定义发布目标由站点的存储插件处理，默认站点才按全局部署模式走 SEO 发布。
-		if(DeploymentMode.usesSeoPublisher(currentSite)){
+		int publishType = PublishUtil.getPublishType(currentSite);
+		if(publishType == PublishUtil.TYPE_SEO){
 			return SeparatedSitePublisher.publish(currentSite,
 					output -> generateSiteHTML(request, currentSite, useDatabase, output));
 		}
@@ -1187,7 +1187,7 @@ public class TemplateServiceImpl implements TemplateService {
 		}
 		// 显式设置的目标若未取得写入器，须提示配置问题，避免把文件发布到别处。
 		if(generateHtmlInterface == null) {
-			if(DeploymentMode.hasCustomPublishTarget(currentSite)){
+			if(publishType == PublishUtil.TYPE_CUSTOM){
 				GenerateSiteVO vo = new GenerateSiteVO();
 				vo.setBaseVO(BaseVO.FAILURE, "无法使用站点自定义发布目标，请检查网站分离插件及其存储配置");
 				return vo;

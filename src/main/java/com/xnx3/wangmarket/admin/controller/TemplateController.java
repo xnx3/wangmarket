@@ -85,7 +85,7 @@ import com.xnx3.wangmarket.admin.vo.bean.template.TemplateCompare.TemplateVarCom
 import com.xnx3.wangmarket.agencyadmin.entity.AgencyData;
 import com.xnx3.wangmarket.domain.CleanIOCacheMQListener;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
-import com.xnx3.wangmarket.system.DeploymentMode;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 import cn.zvo.http.Http;
 import cn.zvo.http.Response;
@@ -888,7 +888,8 @@ public class TemplateController extends BaseController {
 		}
 		
 		// SEO 直读公网机上的页面。使用原存储流程的站点继续按原规则刷新前台缓存。
-		if(!DeploymentMode.usesSeoPublisher(getSite()) && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
+		if(PublishUtil.getPublishType(getSite()) != PublishUtil.TYPE_SEO
+				&& !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
 			SimpleSite simpleSite = new SimpleSite(getSite());
 			String content = new com.xnx3.wangmarket.domain.bean.PluginMQ(com.xnx3.wangmarket.admin.util.SessionUtil.getSite()).jsonAppend(net.sf.json.JSONObject.fromObject(com.xnx3.j2ee.util.EntityUtil.entityToMap(simpleSite))).toString();
 			com.xnx3.wangmarket.domain.mq.DomainMQ.send(CleanIOCacheMQListener.CLEAN_IO_CACHE_MQ_NAME, content);
