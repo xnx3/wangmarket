@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipFile;
 
 import org.junit.Rule;
@@ -17,6 +18,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.xnx3.j2ee.vo.BaseVO;
+import com.xnx3.wangmarket.admin.cache.generateSite.GenerateHtmlInterface;
 import com.xnx3.wangmarket.admin.entity.Site;
 
 public class SeparatedSitePublisherTest {
@@ -64,5 +66,42 @@ public class SeparatedSitePublisherTest {
 		assertEquals(BaseVO.FAILURE, SeparatedSitePublisher.publish(site, output -> {
 			throw new AssertionError("域名无效时不应开始生成");
 		}).getResult());
+	}
+
+	@Test
+	public void uploadsTheSiteMapToThePublishedDirectoryAndStopsAfterSuccess() {
+		AtomicInteger attempts = new AtomicInteger();
+		String sitemap = "<urlset><!-- 站点地图 --></urlset>";
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("example.com", (content, path) -> {
+			assertEquals("/mnt/web/example.com/sitemap.xml", path);
+			assertEquals(sitemap, new String(content, StandardCharsets.UTF_8));
+			if (attempts.incrementAndGet() == 1) {
+				throw new IOException("连接中断");
+			}
+		});
+
+		assertEquals(BaseVO.SUCCESS, writer.putStringFile(sitemap, "sitemap.xml").getResult());
+		assertEquals(2, attempts.get());
+	}
+
+	@Test
+	public void reportsTheLastUploadFailureAfterThreeAttempts() {
+		AtomicInteger attempts = new AtomicInteger();
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("example.com", (content, path) -> {
+			throw new IOException("传输失败 " + attempts.incrementAndGet());
+		});
+
+		BaseVO result = writer.putStringFile("<urlset/>", "sitemap.xml");
+		assertEquals(BaseVO.FAILURE, result.getResult());
+		assertEquals(3, attempts.get());
+		assertTrue(result.getInfo().contains("传输失败 3"));
+	}
+
+	@Test
+	public void rejectsAPluginPathOutsideThePublishedDirectoryBeforeUpload() {
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("example.com", (content, path) -> {
+			throw new AssertionError("路径无效时不应尝试上传");
+		});
+		assertEquals(BaseVO.FAILURE, writer.putStringFile("<urlset/>", "../sitemap.xml").getResult());
 	}
 }

@@ -1,5 +1,6 @@
 package com.xnx3.wangmarket.admin.service.impl;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,7 @@ final class SeparatedSitePublisher {
 	private static final String ARCHIVE_NAME = "html.zip";
 	private static final int CONNECT_TIMEOUT = 15_000;
 	private static final int COMMAND_TIMEOUT = 120_000;
+	private static final int FILE_UPLOAD_ATTEMPTS = 3;
 
 	private SeparatedSitePublisher() {
 	}
@@ -69,6 +71,9 @@ final class SeparatedSitePublisher {
 			}
 			Path archive = createArchive(pages, workspace);
 			deploy(host.trim(), username.trim(), password, domain, archive);
+			// 整站部署成功后，完成回调写出的站点地图等文件直接上传到本次发布的目录。
+			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(domain,
+					(content, path) -> uploadPublishedFile(host.trim(), username.trim(), password, content, path)));
 			return result;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -115,14 +120,9 @@ final class SeparatedSitePublisher {
 		String remoteArchive = staging + "/" + ARCHIVE_NAME;
 		String live = WEB_ROOT + domain;
 
-		// 复用 SEO 的账号密码登录方式。同一会话负责传包与执行部署，发布结束即释放。
-		Session session = new JSch().getSession(username, host, 22);
+		// 同一会话负责传包与执行部署，发布结束即释放。
+		Session session = newSession(host, username, password);
 		try {
-			session.setPassword(password);
-			session.setConfig("PreferredAuthentications", "password");
-			// 与现有 SEO 部署兼容，连接使用部署方填写的地址和账号密码。
-			session.setConfig("StrictHostKeyChecking", "no");
-			session.setServerAliveInterval(CONNECT_TIMEOUT);
 			session.connect(CONNECT_TIMEOUT);
 			run(session, "mkdir -m 700 -- " + staging, "创建远程发布目录");
 			try {
@@ -140,6 +140,70 @@ final class SeparatedSitePublisher {
 				} catch (IOException | JSchException e) {
 					LOGGER.log(Level.WARNING, "远程发布目录 " + staging + " 清理失败", e);
 				}
+			}
+		} finally {
+			session.disconnect();
+		}
+	}
+
+	/** 整站发布和插件补传使用相同的公网机连接配置。 */
+	private static Session newSession(String host, String username, String password) throws JSchException {
+		Session session = new JSch().getSession(username, host, 22);
+		session.setPassword(password);
+		session.setConfig("PreferredAuthentications", "password");
+		// 与现有 SEO 部署兼容，连接使用部署方填写的地址和账号密码。
+		session.setConfig("StrictHostKeyChecking", "no");
+		session.setServerAliveInterval(CONNECT_TIMEOUT);
+		return session;
+	}
+
+	/** 用于整站发布成功后，沿用 TemplateCMS 的文件写入接口补传插件文件。 */
+	static GenerateHtmlInterface publishedFileWriter(String domain, RemoteFileUpload upload) {
+		return (text, path) -> {
+			String pathError = SitePageUtil.relativePathError(path);
+			if (pathError != null) {
+				return BaseVO.failure(pathError);
+			}
+			String remotePath = WEB_ROOT + domain + "/" + path;
+			byte[] content = text.getBytes(StandardCharsets.UTF_8);
+			Exception lastFailure;
+			int attempts = 0;
+			do {
+				attempts++;
+				try {
+					// 每次从头覆盖，首次上传成功或重试成功后立即返回。
+					upload.put(content, remotePath);
+					return BaseVO.success();
+				} catch (IOException | JSchException | SftpException e) {
+					lastFailure = e;
+				}
+			} while (attempts < FILE_UPLOAD_ATTEMPTS);
+			LOGGER.log(Level.WARNING, "插件文件补传失败：" + remotePath, lastFailure);
+			return BaseVO.failure("补传 " + path + " 尝试 " + FILE_UPLOAD_ATTEMPTS
+					+ " 次后失败：" + lastFailure.getMessage());
+		};
+	}
+
+	@FunctionalInterface
+	interface RemoteFileUpload {
+		void put(byte[] content, String remotePath) throws IOException, JSchException, SftpException;
+	}
+
+	private static void uploadPublishedFile(String host, String username, String password,
+			byte[] content, String remotePath) throws IOException, JSchException, SftpException {
+		// 每次尝试使用新连接和新输入流，网络中断后可以重新传完整文件。
+		Session session = newSession(host, username, password);
+		try {
+			session.connect(CONNECT_TIMEOUT);
+			ChannelSftp channel = (ChannelSftp) session.openChannel("sftp");
+			try {
+				channel.connect(CONNECT_TIMEOUT);
+				channel.put(new ByteArrayInputStream(content), remotePath, ChannelSftp.OVERWRITE);
+				if (channel.stat(remotePath).getSize() != content.length) {
+					throw new IOException("公网机上的插件文件大小与本地不符");
+				}
+			} finally {
+				channel.disconnect();
 			}
 		} finally {
 			session.disconnect();
