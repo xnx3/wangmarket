@@ -887,8 +887,8 @@ public class TemplateController extends BaseController {
 			return vo;
 		}
 		
-		// 同机模式的云存储由 Java 前台缓存，分离部署的页面已由公网机直接读取。
-		if(!DeploymentMode.isSeparated() && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
+		// SEO 直读公网机上的页面。使用原存储流程的站点继续按原规则刷新前台缓存。
+		if(!DeploymentMode.usesSeoPublisher(getSite()) && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
 			SimpleSite simpleSite = new SimpleSite(getSite());
 			String content = new com.xnx3.wangmarket.domain.bean.PluginMQ(com.xnx3.wangmarket.admin.util.SessionUtil.getSite()).jsonAppend(net.sf.json.JSONObject.fromObject(com.xnx3.j2ee.util.EntityUtil.entityToMap(simpleSite))).toString();
 			com.xnx3.wangmarket.domain.mq.DomainMQ.send(CleanIOCacheMQListener.CLEAN_IO_CACHE_MQ_NAME, content);

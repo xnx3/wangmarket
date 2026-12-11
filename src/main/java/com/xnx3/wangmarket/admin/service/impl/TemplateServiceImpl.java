@@ -1171,8 +1171,8 @@ public class TemplateServiceImpl implements TemplateService {
 			vo.setBaseVO(BaseVO.FAILURE, "尚未登陆");
 			return vo;
 		}
-		// 两种模式共用页面生成逻辑，只在整站输出与发布入口选择实现。
-		if(DeploymentMode.isSeparated()){
+		// 自定义发布目标由站点的存储插件处理，默认站点才按全局部署模式走 SEO 发布。
+		if(DeploymentMode.usesSeoPublisher(currentSite)){
 			return SeparatedSitePublisher.publish(currentSite,
 					output -> generateSiteHTML(request, currentSite, useDatabase, output));
 		}
@@ -1185,9 +1185,13 @@ public class TemplateServiceImpl implements TemplateService {
 				| IllegalArgumentException | InvocationTargetException e) {
 			e.printStackTrace();
 		}
-		//如果没有插件，或者插件没有实现，那么赋予默认方式，AttachmentUtil方式
+		// 显式设置的目标若未取得写入器，须提示配置问题，避免把文件发布到别处。
 		if(generateHtmlInterface == null) {
-			System.out.println("generateHtmlInterface == null");
+			if(DeploymentMode.hasCustomPublishTarget(currentSite)){
+				GenerateSiteVO vo = new GenerateSiteVO();
+				vo.setBaseVO(BaseVO.FAILURE, "无法使用站点自定义发布目标，请检查网站分离插件及其存储配置");
+				return vo;
+			}
 			generateHtmlInterface = new DefaultGenerateHtmlInterfaceImpl(currentSite);
 		}
 		return generateSiteHTML(request, currentSite, useDatabase, generateHtmlInterface);

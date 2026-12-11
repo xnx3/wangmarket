@@ -3,6 +3,7 @@ package com.xnx3.wangmarket.system;
 import org.springframework.stereotype.Component;
 
 import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
+import com.xnx3.wangmarket.admin.entity.Site;
 
 /**
  * 提供整套 WangMarket 安装共用的部署模式。
@@ -20,6 +21,23 @@ public final class DeploymentMode {
 	 */
 	public static boolean isSeparated() {
 		return separated;
+	}
+
+	/**
+	 * 判断站点是否显式选择了自己的发布目标。站点会将旧数据中的空值视为默认存储。
+	 * 已安装的网站分离插件也会为默认站点返回写入器，因此须以站点设置为准。
+	 */
+	public static boolean hasCustomPublishTarget(Site site) {
+		return site != null && !Site.GENERATE_HTML_STORAGE_TYPE_DEFAULT.equals(site.getGenerateHtmlStorageType());
+	}
+
+	/** 全局分离部署只决定使用默认发布目标的站点是否走 SEO 整站发布。 */
+	public static boolean usesSeoPublisher(Site site) {
+		return usesSeoPublisher(site, isSeparated());
+	}
+
+	static boolean usesSeoPublisher(Site site, boolean separatedMode) {
+		return separatedMode && !hasCustomPublishTarget(site);
 	}
 
 	/**

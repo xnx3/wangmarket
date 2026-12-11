@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import com.xnx3.wangmarket.admin.entity.Site;
+
 public class DeploymentModeTest {
 	@Test
 	public void defaultsToCombinedWhenSettingIsMissing() {
@@ -34,5 +36,29 @@ public class DeploymentModeTest {
 	@Test
 	public void rejectsEmptyMode() {
 		assertThrows(IllegalArgumentException.class, () -> DeploymentMode.parseMode(""));
+	}
+
+	@Test
+	public void sitesWithDefaultStorageFollowTheGlobalDeploymentMode() {
+		Site site = new Site();
+		for (String storageType : new String[] {null, "", Site.GENERATE_HTML_STORAGE_TYPE_DEFAULT}) {
+			site.setGenerateHtmlStorageType(storageType);
+			assertFalse(DeploymentMode.hasCustomPublishTarget(site));
+			assertFalse(DeploymentMode.usesSeoPublisher(site, false));
+			assertTrue(DeploymentMode.usesSeoPublisher(site, true));
+		}
+	}
+
+	@Test
+	public void sitesWithCustomStorageKeepTheirOwnTargetInBothModes() {
+		Site site = new Site();
+		for (String storageType : new String[] {Site.GENERATE_HTML_STORAGE_TYPE_SFTP,
+				Site.GENERATE_HTML_STORAGE_TYPE_FTP, Site.GENERATE_HTML_STORAGE_TYPE_OBS,
+				Site.GENERATE_HTML_STORAGE_TYPE_LOCAL, "oss"}) {
+			site.setGenerateHtmlStorageType(storageType);
+			assertTrue(DeploymentMode.hasCustomPublishTarget(site));
+			assertFalse(DeploymentMode.usesSeoPublisher(site, false));
+			assertFalse(DeploymentMode.usesSeoPublisher(site, true));
+		}
 	}
 }
