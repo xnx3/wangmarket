@@ -6,6 +6,7 @@ import javax.servlet.http.HttpServletRequest;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
@@ -16,12 +17,14 @@ import com.xnx3.j2ee.util.ActionLogUtil;
 import com.xnx3.j2ee.util.AttachmentUtil;
 import com.xnx3.j2ee.util.Page;
 import com.xnx3.j2ee.util.Sql;
+import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.wangmarket.admin.Func;
 import com.xnx3.wangmarket.admin.G;
 import com.xnx3.wangmarket.admin.entity.News;
 import com.xnx3.wangmarket.admin.entity.NewsData;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.service.NewsService;
+import com.xnx3.wangmarket.admin.util.NewsFileUtil;
 
 /**
  * News 文章管理
@@ -99,10 +102,14 @@ public class AdminNewsController extends BaseController {
 		}
 		ActionLogUtil.insertUpdateDatabase(request, news.getId(), "总管理后台，News 文章管理，删除文章", news.getTitle());
 		sqlService.delete(news);
+		BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(news, news.getHtmlPageName());
 		
 		//v6.1增加，更新当前网站的文章数
 		newsService.updateSiteNewsSize(news.getSiteid());
 		
+		if(pageCleanup.getResult() != BaseVO.SUCCESS) {
+			return success(model, "文章已删除，HTML 页面清理失败：" + HtmlUtils.htmlEscape(pageCleanup.getInfo()));
+		}
 		return success(model, "删除成功");
 	}
 	
