@@ -3,30 +3,47 @@ package com.xnx3.wangmarket.admin.service.impl;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Iterator;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+
+import org.springframework.web.util.UriComponentsBuilder;
+
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;
+import com.jcraft.jsch.SftpATTRS;
 import com.jcraft.jsch.SftpException;
 import com.xnx3.FileUtil;
 import com.xnx3.ZipUtil;
 import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
+import com.xnx3.j2ee.util.AttachmentUtil;
+import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.wangmarket.admin.cache.generateSite.GenerateHtmlInterface;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.util.SitePageUtil;
 import com.xnx3.wangmarket.admin.vo.GenerateSiteVO;
+import com.xnx3.wangmarket.system.PublishUtil;
+
+import cn.zvo.fileupload.StorageInterface;
+import cn.zvo.fileupload.storage.local.LocalStorage;
 
 /**
  * 分离部署下的整站发布及公网文件维护。沿用 SEO 的 SSH 登录配置和站点目录布局。
@@ -221,6 +238,148 @@ public final class SeparatedSitePublisher {
 	@FunctionalInterface
 	interface RemoteFileDelete {
 		void remove(String path) throws IOException, JSchException, SftpException;
+	}
+
+	/**
+	 * 本地上传成功后同步本站的新文章图片。调用方传入已授权的站点编号和上传结果，
+	 * 以数据库中的当前绑定域名和发布方式为准，其他存储方式返回上传组件原有的地址。
+	 */
+	public static String syncUploadedNewsImage(int siteId, String storagePath, String originalUrl) throws IOException {
+		if (siteId <= 0 || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
+			return originalUrl;
+		}
+		StorageInterface storage = AttachmentUtil.getStorageMode();
+		if (!(storage instanceof LocalStorage)) {
+			return originalUrl;
+		}
+		Site site;
+		try {
+			site = SpringUtil.getSqlService().findById(Site.class, siteId);
+		} catch (RuntimeException e) {
+			throw new IOException("读取站点发布配置失败", e);
+		}
+		if (site == null) {
+			throw new IOException("站点不存在，无法同步公网图片");
+		}
+		if (PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
+			return originalUrl;
+		}
+		return syncUploadedNewsImage(site, ((LocalStorage) storage).getLocalFilePath(), storagePath,
+				SeparatedSitePublisher::uploadAttachment);
+	}
+
+	static String syncUploadedNewsImage(Site site, String localRoot, String storagePath, AttachmentUpload upload)
+			throws IOException {
+		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
+		if (domain == null || domain.isEmpty()) {
+			throw new IOException("上传公网图片前，请先为站点绑定有效域名");
+		}
+		String sitePrefix = "site/" + site.getId() + "/";
+		if (storagePath == null || !storagePath.startsWith(sitePrefix + "news/")) {
+			throw new IOException("上传结果不在当前站点的文章附件目录内");
+		}
+		SitePageUtil.checkLocalPath(localRoot, storagePath);
+		Path source = Paths.get(localRoot).resolve(storagePath);
+		if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
+			throw new IOException("本地上传结果不是可读取的普通文件");
+		}
+		checkNewsImage(source);
+		String relativePath = "fileupload/" + storagePath.substring(sitePrefix.length());
+		try {
+			upload.put(source, WEB_ROOT + domain, relativePath);
+		} catch (IOException | JSchException | SftpException e) {
+			LOGGER.log(Level.WARNING, "站点 " + site.getId() + " 公网图片同步失败：" + relativePath, e);
+			String reason = e.getMessage();
+			throw new IOException("公网图片上传失败：" + (reason == null ? e.getClass().getSimpleName() : reason), e);
+		}
+		// 目前分离发布按 HTTP 提供访问，路径编码用于兼容合法的非 ASCII 文件名。
+		return UriComponentsBuilder.fromHttpUrl("http://" + domain).path("/" + relativePath).build().encode().toUriString();
+	}
+
+	/** 公网同步只接收和编辑器一致的图片类型，并用文件内容检查实际格式。 */
+	private static void checkNewsImage(Path source) throws IOException {
+		String name = source.getFileName().toString();
+		String error = "公网图片只支持内容与后缀一致的 PNG、JPEG、GIF 和 BMP 文件";
+		int extension = name.lastIndexOf('.');
+		if (extension <= 0 || !name.substring(extension + 1).matches("(?i)png|jpe?g|gif|bmp")) {
+			throw new IOException(error);
+		}
+		String suffix = name.substring(extension + 1);
+		try (ImageInputStream input = ImageIO.createImageInputStream(source.toFile())) {
+			Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+			if (!readers.hasNext()) {
+				throw new IOException(error);
+			}
+			ImageReader reader = readers.next();
+			try {
+				String format = "jpg".equalsIgnoreCase(suffix) ? "jpeg" : suffix;
+				if (!format.equalsIgnoreCase(reader.getFormatName())) {
+					throw new IOException(error);
+				}
+				// 读取尺寸，验证图片头信息而无需将整张图解码到内存。
+				reader.setInput(input);
+				if (reader.getWidth(0) <= 0 || reader.getHeight(0) <= 0) {
+					throw new IOException(error);
+				}
+			} finally {
+				reader.dispose();
+			}
+		}
+	}
+
+	@FunctionalInterface
+	interface AttachmentUpload {
+		void put(Path source, String siteRoot, String relativePath) throws IOException, JSchException, SftpException;
+	}
+
+	private static void uploadAttachment(Path source, String siteRoot, String relativePath)
+			throws IOException, JSchException, SftpException {
+		withPublishedSftp(channel -> {
+			// 站点根目录由公网机配置提供。首次上传只创建其下的附件子目录。
+			String directory = siteRoot;
+			if (!channel.lstat(directory).isDir()) {
+				throw new IOException("公网机上的站点目录无效");
+			}
+			for (String segment : relativePath.substring(0, relativePath.lastIndexOf('/')).split("/")) {
+				directory += "/" + segment;
+				try {
+					channel.mkdir(directory);
+				} catch (SftpException e) {
+					// 目录可能已存在或刚由另一上传请求创建。检查路径为实际目录后继续。
+					SftpATTRS attributes;
+					try {
+						attributes = channel.lstat(directory);
+					} catch (SftpException statError) {
+						e.addSuppressed(statError);
+						throw e;
+					}
+					if (!attributes.isDir()) {
+						throw new IOException("公网附件路径存在非目录项", e);
+					}
+				}
+			}
+			// 分段写入期间使用独立文件名。大小校验通过后才启用最终的访问路径。
+			String temporary = directory + "/.upload-" + UUID.randomUUID();
+			try {
+				long size = Files.size(source);
+				try (InputStream input = Files.newInputStream(source)) {
+					channel.put(input, temporary);
+				}
+				if (channel.stat(temporary).getSize() != size) {
+					throw new IOException("公网图片大小与本地不符");
+				}
+				channel.rename(temporary, siteRoot + "/" + relativePath);
+			} catch (IOException | SftpException e) {
+				try {
+					channel.rm(temporary);
+				} catch (SftpException cleanup) {
+					if (cleanup.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) {
+						e.addSuppressed(cleanup);
+					}
+				}
+				throw e;
+			}
+		});
 	}
 
 	private static void uploadPublishedFile(byte[] content, String remotePath)

@@ -6,12 +6,16 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipFile;
+
+import javax.imageio.ImageIO;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -155,5 +159,77 @@ public class SeparatedSitePublisherTest {
 		for (String filename : new String[] {"../42.html", "nested/42.html", "*.html", "sitemap.xml"}) {
 			assertEquals(BaseVO.FAILURE, SeparatedSitePublisher.deletePublishedPage(site, filename, delete).getResult());
 		}
+	}
+
+	@Test
+	public void syncsNewImagesUnderTheBoundDomainAndKeepsTheLocalFile() throws Exception {
+		String path = "site/14/news/20261212/插图.png";
+		Path source = writeNewsImage(path);
+		String url = SeparatedSitePublisher.syncUploadedNewsImage(attachmentSite(), localRoot(), path,
+				(file, siteRoot, relativePath) -> {
+					assertEquals(source, file);
+					assertEquals("/mnt/web/example.com", siteRoot);
+					assertEquals("fileupload/news/20261212/插图.png", relativePath);
+				});
+		assertEquals("http://example.com/fileupload/news/20261212/%E6%8F%92%E5%9B%BE.png", url);
+		assertTrue(Files.isRegularFile(source));
+	}
+
+	@Test
+	public void refusesUploadsOutsideTheCurrentSitesNewsDirectory() {
+		for (String path : new String[] {"site/140/news/picture.png", "site/14/news/../private.png",
+				"site/14/templateimage/logo.png", "site/14/news/nonexistent.png"}) {
+			assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedNewsImage(
+					attachmentSite(), localRoot(), path, (file, root, target) -> {
+						throw new AssertionError("文件归属或文件状态无效时不应连接公网机");
+					}));
+		}
+	}
+
+	@Test
+	public void refusesFilesWhoseContentsOrSuffixDoNotMatchAPublicImage() throws IOException {
+		String nonImage = "site/14/news/report.png";
+		Path source = workspace.getRoot().toPath().resolve(nonImage);
+		Files.createDirectories(source.getParent());
+		Files.write(source, "正文".getBytes(StandardCharsets.UTF_8));
+		String wrongFormat = "site/14/news/picture.jpg";
+		writeNewsImage(wrongFormat);
+		for (String path : new String[] {nonImage, wrongFormat}) {
+			IOException e = assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedNewsImage(
+					attachmentSite(), localRoot(), path, (file, root, target) -> {
+						throw new AssertionError("文件格式不符时不应上传");
+					}));
+			assertTrue(e.getMessage().contains("内容与后缀一致"));
+		}
+	}
+
+	@Test
+	public void reportsRemoteFailureAndPreservesTheLocalImage() throws IOException {
+		String path = "site/14/news/picture.png";
+		Path source = writeNewsImage(path);
+		IOException e = assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedNewsImage(
+				attachmentSite(), localRoot(), path, (file, root, target) -> {
+					throw new SftpException(ChannelSftp.SSH_FX_PERMISSION_DENIED, "Permission denied");
+				}));
+		assertTrue(e.getMessage().contains("Permission denied"));
+		assertTrue(Files.isRegularFile(source));
+	}
+
+	private Path writeNewsImage(String path) throws IOException {
+		Path file = workspace.getRoot().toPath().resolve(path);
+		Files.createDirectories(file.getParent());
+		assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", file.toFile()));
+		return file;
+	}
+
+	private String localRoot() {
+		return workspace.getRoot().getPath() + File.separator;
+	}
+
+	private Site attachmentSite() {
+		Site site = new Site();
+		site.setId(14);
+		site.setBindDomain("Example.COM");
+		return site;
 	}
 }
