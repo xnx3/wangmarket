@@ -7,6 +7,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import com.xnx3.j2ee.util.AttachmentUtil;
+import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.wangmarket.admin.entity.News;
 import com.xnx3.wangmarket.admin.entity.Site;
@@ -34,14 +35,25 @@ public final class NewsFileUtil {
         return deleteFile(news.getSiteid(), "news/" + picture);
     }
 
-    /** 按站点的发布方式清理一个文章页。pageName 是生成时使用的不带后缀的页面名称。 */
-    public static BaseVO deleteHtmlPage(Site site, String pageName) {
+    /** 按文章所属站点的发布方式清理页面，pageName 不带 .html 后缀。 */
+    public static BaseVO deleteHtmlPage(News news, String pageName) {
+        if (news == null) {
+            return BaseVO.failure("文章不存在，无法确定页面清理位置");
+        }
         String pathError = SitePageUtil.relativePathError(pageName, "文章 HTML 页面名称");
         if (pathError != null) {
             return BaseVO.failure(pathError);
         }
         if (pageName.indexOf('/') >= 0) {
             return BaseVO.failure("文章 HTML 页面名称不能包含目录，请填写不含目录和 .html 后缀的文件名");
+        }
+        Site site;
+        try {
+            site = SpringUtil.getSqlService().findById(Site.class, news.getSiteid());
+        } catch (RuntimeException e) {
+            String reason = e.getMessage();
+            return BaseVO.failure("读取文章所属站点的发布配置失败："
+                    + (reason == null || reason.length() == 0 ? e.getClass().getSimpleName() : reason));
         }
         if (site == null) {
             return BaseVO.failure("未找到文章所属站点，无法确定页面清理位置");
@@ -51,7 +63,7 @@ public final class NewsFileUtil {
         if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO) {
             return SeparatedSitePublisher.deletePublishedPage(site, filename);
         }
-        return deleteFile(site.getId(), filename);
+        return deleteFile(news.getSiteid(), filename);
     }
 
     private static BaseVO deleteFile(Integer siteId, String relativePath) {

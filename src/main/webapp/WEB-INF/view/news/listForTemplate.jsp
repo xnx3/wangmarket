@@ -202,7 +202,11 @@ function deleteNews(newsid){
 		$.post("/news/deleteNewsForAjax.do?id="+newsid, function(data){
 			parent.msg.close();
 			if(data.result == '1'){
-				parent.msg.success("删除成功");
+				if(data.pageCleanupWarning){
+					parent.msg.failure(data.pageCleanupWarning);
+				}else{
+					parent.msg.success("删除成功");
+				}
 				location.reload();
 		 	}else if(data.result == '0'){
 		 		parent.msg.failure(data.info);

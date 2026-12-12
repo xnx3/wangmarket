@@ -241,8 +241,7 @@ public class NewsController extends BaseController {
 			if(oldHtmlPageName != null && !oldHtmlPageName.equals(news.getHtmlPageName())) {
 				//文章改名或从自定义名称恢复为 ID 名称时，删除旧文件，避免旧地址继续保留并造成重复页面。
 				try {
-					Site publishedSite = sqlService.findById(Site.class, news.getSiteid());
-					BaseVO cleanup = NewsFileUtil.deleteHtmlPage(publishedSite, oldHtmlPageName);
+					BaseVO cleanup = NewsFileUtil.deleteHtmlPage(news, oldHtmlPageName);
 					if(cleanup.getResult() != BaseVO.SUCCESS){
 						ConsoleUtil.error("文章已保存，旧 HTML 页面未清理：" + cleanup.getInfo());
 					}
@@ -375,7 +374,8 @@ public class NewsController extends BaseController {
 			//v6.1增加，更新当前网站的文章数
 			newsService.updateSiteNewsSize(news.getSiteid());
 			
-			return success(model, "删除信息成功","news/list.do?cid="+siteColumn.getId()+"&editMode=edit&client=pc");
+			String message = vo.getPageCleanupWarning() == null ? "删除信息成功" : vo.getPageCleanupWarning();
+			return success(model, message, "news/list.do?cid="+siteColumn.getId()+"&editMode=edit&client=pc");
 		}else{
 			return error(model, vo.getInfo());
 		}

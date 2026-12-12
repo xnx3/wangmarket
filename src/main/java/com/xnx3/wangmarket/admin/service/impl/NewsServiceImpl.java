@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.ui.Model;
+import org.springframework.web.util.HtmlUtils;
 import com.xnx3.BaseVO;
 import com.xnx3.FileUtil;
 import com.xnx3.j2ee.dao.SqlDAO;
@@ -418,8 +419,6 @@ public class NewsServiceImpl implements NewsService {
 		}else{
 			//如果siteColumn 为null，那么可能就是栏目已经被删除了，当然，这条信息自然也就可以删除掉的
 		}
-		// 读取文章所属站点的当前发布配置。事务提交后的清理使用此配置，无需再读取数据库。
-		Site publishedSite = sqlDAO.findById(Site.class, news.getSiteid());
 		NewsData newsData = sqlDAO.findById(NewsData.class, id);
 		if(newsData != null){
 			sqlDAO.delete(newsData);
@@ -428,23 +427,26 @@ public class NewsServiceImpl implements NewsService {
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				cleanDeletedNewsFiles(news, publishedSite);
+				cleanDeletedNewsFiles(news, baseVO);
 			}
 		});
 		baseVO.setNews(news);
 		return baseVO;
 	}
 		
-	private void cleanDeletedNewsFiles(News news, Site publishedSite){
-		// 文件清理集中在服务层执行；清理失败仅记录日志，不影响文章删除结果。
+	private void cleanDeletedNewsFiles(News news, NewsVO deletion){
+		// 数据库提交后执行文件清理，保留文章删除结果并记录清理异常。
 		com.xnx3.j2ee.vo.BaseVO pictureCleanup = NewsFileUtil.deleteTitlePicture(news);
-		com.xnx3.j2ee.vo.BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(publishedSite, news.getHtmlPageName());
+		com.xnx3.j2ee.vo.BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(news, news.getHtmlPageName());
 		StringBuilder warnings = new StringBuilder();
 		if(pictureCleanup.getResult() != BaseVO.SUCCESS){
 			warnings.append("；头图未清理：").append(pictureCleanup.getInfo());
 		}
 		if(pageCleanup.getResult() != BaseVO.SUCCESS){
 			warnings.append("；HTML 页面未清理：").append(pageCleanup.getInfo());
+			// 后台提示支持 HTML，清理原因按纯文本显示。文章删除状态仍为成功。
+			deletion.setPageCleanupWarning("文章已删除，HTML 页面清理失败："
+					+ HtmlUtils.htmlEscape(pageCleanup.getInfo()));
 		}
 		if(warnings.length() > 0){
 			ConsoleUtil.error("删除文章 " + news.getId() + " 后的文件清理提示：" + warnings);
