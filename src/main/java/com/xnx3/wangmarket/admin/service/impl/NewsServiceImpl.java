@@ -418,6 +418,8 @@ public class NewsServiceImpl implements NewsService {
 		}else{
 			//如果siteColumn 为null，那么可能就是栏目已经被删除了，当然，这条信息自然也就可以删除掉的
 		}
+		// 读取文章所属站点的当前发布配置。事务提交后的清理使用此配置，无需再读取数据库。
+		Site publishedSite = sqlDAO.findById(Site.class, news.getSiteid());
 		NewsData newsData = sqlDAO.findById(NewsData.class, id);
 		if(newsData != null){
 			sqlDAO.delete(newsData);
@@ -426,17 +428,17 @@ public class NewsServiceImpl implements NewsService {
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override
 			public void afterCommit() {
-				cleanDeletedNewsFiles(news);
+				cleanDeletedNewsFiles(news, publishedSite);
 			}
 		});
 		baseVO.setNews(news);
 		return baseVO;
 	}
 		
-	private void cleanDeletedNewsFiles(News news){
+	private void cleanDeletedNewsFiles(News news, Site publishedSite){
 		// 文件清理集中在服务层执行；清理失败仅记录日志，不影响文章删除结果。
 		com.xnx3.j2ee.vo.BaseVO pictureCleanup = NewsFileUtil.deleteTitlePicture(news);
-		com.xnx3.j2ee.vo.BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(news.getSiteid(), news.getHtmlPageName());
+		com.xnx3.j2ee.vo.BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(publishedSite, news.getHtmlPageName());
 		StringBuilder warnings = new StringBuilder();
 		if(pictureCleanup.getResult() != BaseVO.SUCCESS){
 			warnings.append("；头图未清理：").append(pictureCleanup.getInfo());
