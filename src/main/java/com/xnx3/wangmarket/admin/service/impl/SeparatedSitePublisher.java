@@ -245,6 +245,12 @@ public final class SeparatedSitePublisher {
 	 * 以数据库中的当前绑定域名和发布方式为准，其他存储方式返回上传组件原有的地址。
 	 */
 	public static String syncUploadedNewsImage(int siteId, String storagePath, String originalUrl) throws IOException {
+		return syncUploadedNewsImage(siteId, storagePath, originalUrl, null);
+	}
+
+	/** UEditor 使用自己的本地上传根目录；传入 null 时沿用附件存储组件的根目录。 */
+	public static String syncUploadedNewsImage(int siteId, String storagePath, String originalUrl, String localRoot)
+			throws IOException {
 		if (siteId <= 0 || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
 			return originalUrl;
 		}
@@ -264,8 +270,8 @@ public final class SeparatedSitePublisher {
 		if (PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
 			return originalUrl;
 		}
-		return syncUploadedNewsImage(site, ((LocalStorage) storage).getLocalFilePath(), storagePath,
-				SeparatedSitePublisher::uploadAttachment);
+		String sourceRoot = localRoot == null ? ((LocalStorage) storage).getLocalFilePath() : localRoot;
+		return syncUploadedNewsImage(site, sourceRoot, storagePath, SeparatedSitePublisher::uploadAttachment);
 	}
 
 	static String syncUploadedNewsImage(Site site, String localRoot, String storagePath, AttachmentUpload upload)

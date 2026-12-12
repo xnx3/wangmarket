@@ -1,16 +1,21 @@
 package com.xnx3.wangmarket.admin.util;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Map;
 import javax.servlet.http.HttpServletRequest;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import cn.zvo.fileupload.FileUpload;
+import cn.zvo.fileupload.storage.local.LocalStorage;
 import com.baidu.ueditor.ActionEnter;
 import com.baidu.ueditor.ConfigManager;
 import com.baidu.ueditor.define.ActionMap;
 import com.xnx3.j2ee.util.SystemUtil;
+import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 
-/** UEditor 操作入口，远程图片使用与普通上传相同的会话权限。 */
+/** UEditor 操作入口，保留编辑器的上传处理及远程图片的会话权限检查。 */
 public class UEditorActionEnter extends ActionEnter {
     private final HttpServletRequest request;
     private final String rootPath;
@@ -24,6 +29,25 @@ public class UEditorActionEnter extends ActionEnter {
     @Override
     public String invoke() {
         String action = request.getParameter("action");
+        if ("uploadimage".equals(action)) {
+            // 先由编辑器完成登录、上传权限和文件校验，再处理本次上传的成功回包。
+            String response = super.invoke();
+            Site site = SessionUtil.getSite();
+            if (site == null) {
+                return response;
+            }
+            return syncImageResponse(response, url -> {
+                FileUpload editorUpload = ConfigManager.getFileUpload();
+                if (!editorUpload.isStorage(LocalStorage.class)) {
+                    return url;
+                }
+                String path = imageStoragePath(url, editorUpload.getDomain(),
+                        com.baidu.qikemi.packages.utils.SystemUtil.getProjectName());
+                // UEditor 1.4 的本地文件写到 ConfigManager 的根目录下。
+                String localRoot = new File(getConfigRoot()).getPath() + File.separator;
+                return SeparatedSitePublisher.syncUploadedNewsImage(site.getId(), path, url, localRoot);
+            });
+        }
         if (!ActionMap.mapping.containsKey(action) || ActionMap.getType(action) != ActionMap.CATCH_IMAGE) {
             return super.invoke();
         }
@@ -37,15 +61,7 @@ public class UEditorActionEnter extends ActionEnter {
             if (!SessionUtil.isAllowUploadForUEditor()) {
                 return result("不允许上传文件，可能是您允许上传的存储空间已满");
             }
-            String configRoot = rootPath;
-            String normalized = rootPath.replace(File.separatorChar, '/');
-            if (normalized.endsWith("/src/main/webapp/")) {
-                String projectPath = SystemUtil.getProjectPath();
-                if (projectPath.endsWith("/target/classes/")) {
-                    configRoot = projectPath;
-                }
-            }
-            ConfigManager manager = ConfigManager.getInstance(configRoot, request.getContextPath(), request.getRequestURI());
+            ConfigManager manager = ConfigManager.getInstance(getConfigRoot(), request.getContextPath(), request.getRequestURI());
             if (manager == null || !manager.valid()) {
                 return result("配置加载失败");
             }
@@ -74,6 +90,43 @@ public class UEditorActionEnter extends ActionEnter {
         } finally {
             ActionLogUtil.insert(request, "抓取远程图片", "请求：" + requested + "，成功：" + succeeded + "，结果：" + outcome);
         }
+    }
+
+    /** 与 ActionEnter 使用相同的根目录选择规则，兼容源码目录启动。 */
+    private String getConfigRoot() {
+        String normalized = rootPath.replace(File.separatorChar, '/');
+        if (normalized.endsWith("/src/main/webapp/")) {
+            String projectPath = SystemUtil.getProjectPath();
+            if (projectPath.endsWith("/target/classes/")) {
+                return projectPath;
+            }
+        }
+        return rootPath;
+    }
+
+    /** 按 UEditor 的拼接方式去掉附件域名和项目名，由同步入口校验剩余的站点路径。 */
+    static String imageStoragePath(String url, String domain, String projectName) {
+        String prefix = domain + projectName;
+        return url.startsWith(prefix) ? url.substring(prefix.length()) : null;
+    }
+
+    static String syncImageResponse(String response, ImageSync sync) {
+        JSONObject image = new JSONObject(response);
+        if (!"SUCCESS".equals(image.optString("state"))) {
+            return response;
+        }
+        String originalUrl = image.optString("url");
+        try {
+            String publicUrl = sync.upload(originalUrl);
+            return originalUrl.equals(publicUrl) ? response : image.put("url", publicUrl).toString();
+        } catch (IOException e) {
+            return new JSONObject().put("state", e.getMessage()).toString();
+        }
+    }
+
+    @FunctionalInterface
+    interface ImageSync {
+        String upload(String originalUrl) throws IOException;
     }
 
     private static String result(String message) {
