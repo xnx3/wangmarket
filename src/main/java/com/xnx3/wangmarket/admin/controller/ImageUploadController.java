@@ -43,6 +43,7 @@ import com.xnx3.wangmarket.admin.entity.SiteData;
 import com.xnx3.wangmarket.admin.service.NewsService;
 import com.xnx3.wangmarket.admin.service.SiteColumnService;
 import com.xnx3.wangmarket.admin.service.SiteService;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
@@ -67,9 +68,19 @@ public class ImageUploadController extends BaseController {
 	@RequestMapping(value="uploadImage${url.suffix}", method = RequestMethod.POST)
 	@ResponseBody
 	public UploadFileVO uploadImage(Model model,HttpServletRequest request){
-		UploadFileVO uploadFileVO = AttachmentUtil.uploadImage("site/"+getSiteId()+"/news/", request, "image", 0);
+		int siteId = getSiteId();
+		UploadFileVO uploadFileVO = AttachmentUtil.uploadImage("site/"+siteId+"/news/", request, "image", 0);
 		
 		if(uploadFileVO.getResult() == UploadFileVO.SUCCESS){
+			// 保留原上传处理和本地文件，SEO 公网同步完成后才把可访问地址交给表单。
+			try {
+				uploadFileVO.setUrl(SeparatedSitePublisher.syncUploadedNewsImage(siteId,
+						uploadFileVO.getPath(), uploadFileVO.getUrl()));
+			} catch (IOException e) {
+				uploadFileVO.setBaseVO(UploadFileVO.FAILURE, e.getMessage());
+				uploadFileVO.setUrl(null);
+				return uploadFileVO;
+			}
 			//上传成功，写日志
 			ActionLogUtil.insert(request, "网站上传图片", uploadFileVO.getPath());
 		}
