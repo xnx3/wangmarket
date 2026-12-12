@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.util.HtmlUtils;
 
 import com.xnx3.DateUtil;
 import com.xnx3.Lang;
@@ -887,9 +888,9 @@ public class TemplateController extends BaseController {
 			return vo;
 		}
 		
+		boolean seoPublish = PublishUtil.getPublishType(getSite()) == PublishUtil.TYPE_SEO;
 		// SEO 直读公网机上的页面。使用原存储流程的站点继续按原规则刷新前台缓存。
-		if(PublishUtil.getPublishType(getSite()) != PublishUtil.TYPE_SEO
-				&& !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
+		if(!seoPublish && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
 			SimpleSite simpleSite = new SimpleSite(getSite());
 			String content = new com.xnx3.wangmarket.domain.bean.PluginMQ(com.xnx3.wangmarket.admin.util.SessionUtil.getSite()).jsonAppend(net.sf.json.JSONObject.fromObject(com.xnx3.j2ee.util.EntityUtil.entityToMap(simpleSite))).toString();
 			com.xnx3.wangmarket.domain.mq.DomainMQ.send(CleanIOCacheMQListener.CLEAN_IO_CACHE_MQ_NAME, content);
@@ -902,11 +903,28 @@ public class TemplateController extends BaseController {
 				| IllegalArgumentException | InvocationTargetException e) {
 			e.printStackTrace();
 			ConsoleUtil.error("生成整站时，插件 finish 接口的实现失败，但当前网站已正常生成成功！插件异常："+e.getMessage());
+			if(seoPublish){
+				return error(publishPluginFailureMessage(e));
+			}
 		}
 		
 		return success(vo.getInfo());
 	}
 	
+	/** 页面已经部署，提示管理员检查发布后插件的具体失败原因。 */
+	static String publishPluginFailureMessage(Exception exception) {
+		// 反射调用会包装插件异常，读取被包装的异常才能取得补传失败的原因。
+		Throwable cause = exception instanceof InvocationTargetException && exception.getCause() != null
+				? exception.getCause() : exception;
+		String reason = cause.getMessage();
+		String message = "页面已发布，发布后插件执行失败";
+		if(reason == null || reason.trim().isEmpty()) {
+			return message + "，请查看后台日志";
+		}
+		// 后台弹窗支持 HTML，将异常内容转义为普通文本。
+		return message + "：" + HtmlUtils.htmlEscape(reason);
+	}
+
 	/**
 	 * 已经有过模板了，还原模板,展示，选择要还原的模板的项。
 	 * 此主要起展示作用，并没有实际功能
