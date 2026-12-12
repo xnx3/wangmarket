@@ -29,10 +29,9 @@ import com.xnx3.wangmarket.admin.util.SitePageUtil;
 import com.xnx3.wangmarket.admin.vo.GenerateSiteVO;
 
 /**
- * 分离部署下的整站发布。沿用 SEO 的 SSH 登录配置和公网目录布局，
- * 将本次生成的页面打包，经 SFTP 上传，最后通过 SSH 解包到站点目录。
+ * 分离部署下的整站发布及公网文件维护。沿用 SEO 的 SSH 登录配置和站点目录布局。
  */
-final class SeparatedSitePublisher {
+public final class SeparatedSitePublisher {
 	private static final Logger LOGGER = Logger.getLogger(SeparatedSitePublisher.class.getName());
 	private static final String WEB_ROOT = "/mnt/web/";
 	private static final String ARCHIVE_NAME = "html.zip";
@@ -51,17 +50,10 @@ final class SeparatedSitePublisher {
 		if (domain == null || domain.isEmpty()) {
 			return failure("分离部署发布网站前，请先绑定有效域名");
 		}
-		String host = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.host");
-		String username = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.username");
-		String password = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.password");
-		if (host == null || host.trim().isEmpty() || username == null || username.trim().isEmpty()
-				|| password == null || password.isEmpty()) {
-			return failure("分离部署发布失败，请在 application.properties 中填写 cloud.server.sftp.host、"
-					+ "cloud.server.sftp.username 和 cloud.server.sftp.password");
-		}
-
 		Path workspace = null;
 		try {
+			// 生成前检查公网机配置，等页面打包完成后再建立 SSH 连接。
+			Session session = newSession();
 			// 每次生成使用独立目录，压缩包只包含本次生成的页面。
 			workspace = Files.createTempDirectory("wangmarket-publish-");
 			Path pages = Files.createDirectory(workspace.resolve("pages"));
@@ -70,10 +62,9 @@ final class SeparatedSitePublisher {
 				return result;
 			}
 			Path archive = createArchive(pages, workspace);
-			deploy(host.trim(), username.trim(), password, domain, archive);
+			deploy(session, domain, archive);
 			// 整站部署成功后，完成回调写出的站点地图等文件直接上传到本次发布的目录。
-			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(domain,
-					(content, path) -> uploadPublishedFile(host.trim(), username.trim(), password, content, path)));
+			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(domain, SeparatedSitePublisher::uploadPublishedFile));
 			return result;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -113,7 +104,7 @@ final class SeparatedSitePublisher {
 		return workspace.resolve(ARCHIVE_NAME);
 	}
 
-	private static void deploy(String host, String username, String password, String domain, Path archive)
+	private static void deploy(Session session, String domain, Path archive)
 			throws IOException, JSchException, SftpException, InterruptedException {
 		// 域名已由 DomainUtil 校验。临时目录名由服务端生成，避免两次发布共用上传文件。
 		String staging = WEB_ROOT + ".wangmarket-publish-" + UUID.randomUUID();
@@ -121,7 +112,6 @@ final class SeparatedSitePublisher {
 		String live = WEB_ROOT + domain;
 
 		// 同一会话负责传包与执行部署，发布结束即释放。
-		Session session = newSession(host, username, password);
 		try {
 			session.connect(CONNECT_TIMEOUT);
 			run(session, "mkdir -m 700 -- " + staging, "创建远程发布目录");
@@ -146,9 +136,17 @@ final class SeparatedSitePublisher {
 		}
 	}
 
-	/** 整站发布和插件补传使用相同的公网机连接配置。 */
-	private static Session newSession(String host, String username, String password) throws JSchException {
-		Session session = new JSch().getSession(username, host, 22);
+	/** 整站发布、插件补传和页面清理共用公网机配置。 */
+	private static Session newSession() throws IOException, JSchException {
+		String host = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.host");
+		String username = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.username");
+		String password = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.password");
+		if (host == null || host.trim().isEmpty() || username == null || username.trim().isEmpty()
+				|| password == null || password.isEmpty()) {
+			throw new IOException("请在 application.properties 中填写 cloud.server.sftp.host、"
+					+ "cloud.server.sftp.username 和 cloud.server.sftp.password");
+		}
+		Session session = new JSch().getSession(username.trim(), host.trim(), 22);
 		session.setPassword(password);
 		session.setConfig("PreferredAuthentications", "password");
 		// 与现有 SEO 部署兼容，连接使用部署方填写的地址和账号密码。
@@ -189,19 +187,67 @@ final class SeparatedSitePublisher {
 		void put(byte[] content, String remotePath) throws IOException, JSchException, SftpException;
 	}
 
-	private static void uploadPublishedFile(String host, String username, String password,
-			byte[] content, String remotePath) throws IOException, JSchException, SftpException {
+	/** 删除站点公网目录中的单个 HTML 页面。文件已不存在时视为清理完成。 */
+	public static BaseVO deletePublishedPage(Site site, String filename) {
+		return deletePublishedPage(site, filename, path -> withPublishedSftp(channel -> channel.rm(path)));
+	}
+
+	static BaseVO deletePublishedPage(Site site, String filename, RemoteFileDelete delete) {
+		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
+		if (domain == null || domain.isEmpty()) {
+			return BaseVO.failure("站点未绑定有效域名，无法确定公网页面的目录");
+		}
+		String pathError = SitePageUtil.relativePathError(filename, "文章 HTML 文件名");
+		if (pathError != null) {
+			return BaseVO.failure(pathError);
+		}
+		if (filename.indexOf('/') >= 0 || !filename.endsWith(".html")) {
+			return BaseVO.failure("公网页面清理只接受单个 .html 文件名");
+		}
+		try {
+			delete.remove(WEB_ROOT + domain + "/" + filename);
+			return BaseVO.success();
+		} catch (IOException | JSchException | SftpException e) {
+			// 补删或重复清理同一页面时，服务端可能返回文件不存在。
+			if (e instanceof SftpException && ((SftpException) e).id == ChannelSftp.SSH_FX_NO_SUCH_FILE) {
+				return BaseVO.success();
+			}
+			String reason = e.getMessage();
+			return BaseVO.failure("删除 " + filename + " 失败："
+					+ (reason == null || reason.isEmpty() ? e.getClass().getSimpleName() : reason));
+		}
+	}
+
+	@FunctionalInterface
+	interface RemoteFileDelete {
+		void remove(String path) throws IOException, JSchException, SftpException;
+	}
+
+	private static void uploadPublishedFile(byte[] content, String remotePath)
+			throws IOException, JSchException, SftpException {
 		// 每次尝试使用新连接和新输入流，网络中断后可以重新传完整文件。
-		Session session = newSession(host, username, password);
+		withPublishedSftp(channel -> {
+			channel.put(new ByteArrayInputStream(content), remotePath, ChannelSftp.OVERWRITE);
+			if (channel.stat(remotePath).getSize() != content.length) {
+				throw new IOException("公网机上的插件文件大小与本地不符");
+			}
+		});
+	}
+
+	@FunctionalInterface
+	private interface SftpOperation {
+		void run(ChannelSftp channel) throws IOException, SftpException;
+	}
+
+	/** 公网文件操作结束后释放 SFTP 通道和 SSH 会话。 */
+	private static void withPublishedSftp(SftpOperation operation) throws IOException, JSchException, SftpException {
+		Session session = newSession();
 		try {
 			session.connect(CONNECT_TIMEOUT);
 			ChannelSftp channel = (ChannelSftp) session.openChannel("sftp");
 			try {
 				channel.connect(CONNECT_TIMEOUT);
-				channel.put(new ByteArrayInputStream(content), remotePath, ChannelSftp.OVERWRITE);
-				if (channel.stat(remotePath).getSize() != content.length) {
-					throw new IOException("公网机上的插件文件大小与本地不符");
-				}
+				operation.run(channel);
 			} finally {
 				channel.disconnect();
 			}

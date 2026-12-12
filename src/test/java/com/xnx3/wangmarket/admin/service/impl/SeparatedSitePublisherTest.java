@@ -17,6 +17,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.jcraft.jsch.ChannelSftp;
+import com.jcraft.jsch.SftpException;
 import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.wangmarket.admin.cache.generateSite.GenerateHtmlInterface;
 import com.xnx3.wangmarket.admin.entity.Site;
@@ -103,5 +105,55 @@ public class SeparatedSitePublisherTest {
 			throw new AssertionError("路径无效时不应尝试上传");
 		});
 		assertEquals(BaseVO.FAILURE, writer.putStringFile("<urlset/>", "../sitemap.xml").getResult());
+	}
+
+	@Test
+	public void deletesTheActualHtmlFilenameUnderTheBoundDomain() {
+		Site site = new Site();
+		site.setBindDomain("Example.COM");
+		AtomicInteger deletes = new AtomicInteger();
+		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "custom-article.html", path -> {
+			assertEquals("/mnt/web/example.com/custom-article.html", path);
+			deletes.incrementAndGet();
+		});
+		assertEquals(BaseVO.SUCCESS, result.getResult());
+		assertEquals(1, deletes.get());
+	}
+
+	@Test
+	public void treatsAnAlreadyMissingPageAsCleanedUp() {
+		Site site = new Site();
+		site.setBindDomain("example.com");
+		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "42.html", path -> {
+			throw new SftpException(ChannelSftp.SSH_FX_NO_SUCH_FILE, "No such file");
+		});
+		assertEquals(BaseVO.SUCCESS, result.getResult());
+	}
+
+	@Test
+	public void reportsTheReasonWhenSftpCannotDeleteThePage() {
+		Site site = new Site();
+		site.setBindDomain("example.com");
+		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "42.html", path -> {
+			throw new SftpException(ChannelSftp.SSH_FX_PERMISSION_DENIED, "Permission denied");
+		});
+		assertEquals(BaseVO.FAILURE, result.getResult());
+		assertTrue(result.getInfo().contains("42.html"));
+		assertTrue(result.getInfo().contains("Permission denied"));
+	}
+
+	@Test
+	public void rejectsUnsafePageTargetsBeforeConnecting() {
+		SeparatedSitePublisher.RemoteFileDelete delete = path -> {
+			throw new AssertionError("域名或文件名无效时不应删除远程文件");
+		};
+		Site site = new Site();
+		site.setBindDomain("../other-site");
+		assertEquals(BaseVO.FAILURE, SeparatedSitePublisher.deletePublishedPage(site, "42.html", delete).getResult());
+
+		site.setBindDomain("example.com");
+		for (String filename : new String[] {"../42.html", "nested/42.html", "*.html", "sitemap.xml"}) {
+			assertEquals(BaseVO.FAILURE, SeparatedSitePublisher.deletePublishedPage(site, filename, delete).getResult());
+		}
 	}
 }
