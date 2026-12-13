@@ -103,7 +103,7 @@ public class SiteServiceImpl implements SiteService {
 		return result;
 	}
 
-	/** 两个站点保存入口共用域名校验。SEO 首次绑定需先完成远端配置，再保存到数据库。 */
+	/** 两个站点保存入口共用域名校验。SEO 绑定和换绑均在发布机配置成功后保存。 */
 	private synchronized BaseVO saveWithBindDomain(Site site, String requestedDomain) {
 		String domain = DomainUtil.normalizeBindDomain(requestedDomain);
 		if (domain == null) {
@@ -118,14 +118,14 @@ public class SiteServiceImpl implements SiteService {
 		if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO && !domain.equals(DomainUtil.normalizeBindDomain(oldDomain))) {
 			Object lock = siteId == null || siteId <= 0 ? this : SeparatedSitePublisher.siteLock(siteId);
 			synchronized (lock) {
-				// 在同一个锁内完成远端改名和保存，防止生成任务重新创建编号目录。
-				if (!oldDomain.isEmpty()) {
-					return BaseVO.failure("SEO 分离发布站点暂不支持更换或解除已绑定的域名");
+				// 远端改名与保存共用站点锁，附件同步和文章清理读取改名后的最新域名。
+				if (domain.isEmpty()) {
+					return BaseVO.failure("SEO 分离发布站点暂不支持解除已绑定的域名");
 				}
-				if (siteId != null && siteId > 0 && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
+				if (oldDomain.isEmpty() && siteId != null && siteId > 0 && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
 					return BaseVO.failure("站点编号与已有的绑定域名冲突，请管理员检查");
 				}
-				BaseVO configured = SeoDomainBinding.bind(siteId, domain);
+				BaseVO configured = SeoDomainBinding.bind(siteId, oldDomain, domain);
 				if (configured.getResult() != BaseVO.SUCCESS) {
 					return configured;
 				}

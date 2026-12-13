@@ -89,9 +89,19 @@ public final class SeparatedSitePublisher {
 				return result;
 			}
 			Path archive = createArchive(pages, workspace);
-			deploy(session, target, archive);
+			int siteId = site.getId();
+			synchronized (siteLock(siteId)) {
+				// 页面生成期间可能换绑，提交发布前再次核对域名与发布方式。
+				checkCurrentTarget(siteId, target);
+				deploy(session, target, archive);
+			}
 			// 整站部署成功后，完成回调写出的站点地图等文件直接上传到本次发布的目录。
-			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(target, SeparatedSitePublisher::uploadPublishedFile));
+			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(target, (content, path) -> {
+				synchronized (siteLock(siteId)) {
+					checkCurrentTarget(siteId, target);
+					uploadPublishedFile(content, path);
+				}
+			}));
 			return result;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -115,7 +125,15 @@ public final class SeparatedSitePublisher {
 		return WEB_ROOT + DomainUtil.normalizeBindDomain(site.getBindDomain());
 	}
 
-	/** 同一后台内，首次绑定与该站点未绑定的部署、清理共用锁。 */
+	private static void checkCurrentTarget(int siteId, String target) throws IOException {
+		Site currentSite = SpringUtil.getSqlService().findById(Site.class, siteId);
+		if (currentSite == null || PublishUtil.getPublishType(currentSite) != PublishUtil.TYPE_SEO
+				|| !target.equals(deploymentDirectory(currentSite))) {
+			throw new IOException("站点发布配置已变更，请重新生成整站");
+		}
+	}
+
+	/** 同一后台内，域名变更和该站点的公网文件写入、清理共用锁。 */
 	static Object siteLock(int siteId) {
 		return SITE_LOCKS[Math.floorMod(siteId, SITE_LOCKS.length)];
 	}
@@ -170,8 +188,11 @@ public final class SeparatedSitePublisher {
 				// 沿用 SEO 的覆盖发布语义，保留站点目录中已上传的附件。
 				run(session, "unzip -oq " + remoteArchive + " -d " + staging + "/pages"
 						+ " && test -f " + staging + "/pages/index.html"
-						+ " && flock -w 60 " + publishLock(target) + " /bin/sh -c 'test ! -L " + target
-						+ " && mkdir -p -- " + target + " && cp -r -- " + staging + "/pages/. " + target + "/'",
+						// 站点目录由绑定流程创建。已被换绑改名的目录不可由旧发布任务重建。
+						+ " && flock -w 60 " + publishLock(target) + " /bin/sh -c '"
+						+ "if [ ! -d " + target + " ] || [ -L " + target + " ]; then "
+						+ "echo \"站点目录无效或已更换域名，请检查绑定后重新生成整站\" >&2; exit 1; fi; "
+						+ "cp -r -- " + staging + "/pages/. " + target + "/'",
 						"解包并部署网站");
 			} finally {
 				try {
@@ -250,7 +271,7 @@ public final class SeparatedSitePublisher {
 	/** 删除当前发布目录中的单个 HTML 页面。文件已不存在时视为清理完成。 */
 	public static BaseVO deletePublishedPage(Site site, String filename) {
 		RemoteFileDelete delete = path -> withPublishedSftp(channel -> channel.rm(path));
-		if (!"".equals(DomainUtil.normalizeBindDomain(site.getBindDomain())) || site.getId() == null || site.getId() <= 0) {
+		if (site.getId() == null || site.getId() <= 0) {
 			return deletePublishedPage(site, filename, delete);
 		}
 		synchronized (siteLock(site.getId())) {
@@ -348,20 +369,22 @@ public final class SeparatedSitePublisher {
 		if (!(storage instanceof LocalStorage)) {
 			return originalUrl;
 		}
-		Site site;
-		try {
-			site = SpringUtil.getSqlService().findById(Site.class, siteId);
-		} catch (RuntimeException e) {
-			throw new IOException("读取站点发布配置失败", e);
+		synchronized (siteLock(siteId)) {
+			Site site;
+			try {
+				site = SpringUtil.getSqlService().findById(Site.class, siteId);
+			} catch (RuntimeException e) {
+				throw new IOException("读取站点发布配置失败", e);
+			}
+			if (site == null) {
+				throw new IOException("站点不存在，无法同步公网图片");
+			}
+			if (PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
+				return originalUrl;
+			}
+			String sourceRoot = localRoot == null ? ((LocalStorage) storage).getLocalFilePath() : localRoot;
+			return syncUploadedNewsImage(site, sourceRoot, storagePath, SeparatedSitePublisher::uploadAttachment);
 		}
-		if (site == null) {
-			throw new IOException("站点不存在，无法同步公网图片");
-		}
-		if (PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
-			return originalUrl;
-		}
-		String sourceRoot = localRoot == null ? ((LocalStorage) storage).getLocalFilePath() : localRoot;
-		return syncUploadedNewsImage(site, sourceRoot, storagePath, SeparatedSitePublisher::uploadAttachment);
 	}
 
 	static String syncUploadedNewsImage(Site site, String localRoot, String storagePath, AttachmentUpload upload)
