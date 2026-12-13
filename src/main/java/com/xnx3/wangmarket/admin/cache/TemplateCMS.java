@@ -29,6 +29,7 @@ import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.entity.SiteColumn;
 import com.xnx3.wangmarket.admin.pluginManage.interfaces.manage.TemplateInterfaceManage;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
+import com.xnx3.wangmarket.system.PublishUtil;
 import com.xnx3.wangmarket.admin.util.TemplateUtil;
 import com.xnx3.wangmarket.admin.util.SitePageUtil;
 import com.xnx3.wangmarket.admin.vo.SiteColumnTreeVO;
@@ -264,6 +265,10 @@ public class TemplateCMS {
 	private String getSiteHomeUrl(){
 		if(site.getBindDomain() != null && site.getBindDomain().length() > 0){
 			return "http://"+site.getBindDomain();
+		}
+		if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO) {
+			// 未绑定时生成的页面会移动到新域名，首页链接需跟随访问时的域名。
+			return "/";
 		}
 		String mainDomain = DomainUtil.getAssignMainDomain();
 		if(mainDomain.isEmpty() || IpUtil.isIp(mainDomain)){

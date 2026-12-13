@@ -899,7 +899,7 @@ public class TemplateController extends BaseController {
 		boolean seoPublish = PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO;
 		if (seoPublish && "".equals(DomainUtil.normalizeBindDomain(site.getBindDomain()))) {
 			// 按站点编号保存的页面尚未上线。依赖公网已更新的完成插件等到正式发布再运行。
-			return success("整站已生成。绑定域名后，再生成一次即可发布");
+			return success("整站已生成。绑定域名后即可访问已生成的页面");
 		}
 		// SEO 直读公网机上的页面。使用原存储流程的站点继续按原规则刷新前台缓存。
 		if(!seoPublish && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
