@@ -115,17 +115,30 @@ public class SiteServiceImpl implements SiteService {
 			return validation;
 		}
 		String oldDomain = site.getBindDomain() == null ? "" : site.getBindDomain();
-		if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO
-				&& !domain.equals(DomainUtil.normalizeBindDomain(oldDomain))) {
-			// SEO 当前只接入首次绑定，避免改库后遗留旧域名的公开访问配置。
-			if (!oldDomain.isEmpty()) {
-				return BaseVO.failure("SEO 分离发布站点暂不支持更换或解除已绑定的域名");
+		if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO && !domain.equals(DomainUtil.normalizeBindDomain(oldDomain))) {
+			Object lock = siteId == null || siteId <= 0 ? this : SeparatedSitePublisher.siteLock(siteId);
+			synchronized (lock) {
+				// 在同一个锁内完成远端改名和保存，防止生成任务重新创建编号目录。
+				if (!oldDomain.isEmpty()) {
+					return BaseVO.failure("SEO 分离发布站点暂不支持更换或解除已绑定的域名");
+				}
+				if (siteId != null && siteId > 0 && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
+					return BaseVO.failure("站点编号与已有的绑定域名冲突，请管理员检查");
+				}
+				BaseVO configured = SeoDomainBinding.bind(siteId, domain);
+				if (configured.getResult() != BaseVO.SUCCESS) {
+					return configured;
+				}
+				saveBoundSite(site, oldDomain, domain);
 			}
-			BaseVO configured = SeoDomainBinding.bind(domain);
-			if (configured.getResult() != BaseVO.SUCCESS) {
-				return configured;
-			}
+		} else {
+			saveBoundSite(site, oldDomain, domain);
 		}
+		return BaseVO.success();
+	}
+
+	private void saveBoundSite(Site site, String oldDomain, String domain) {
+		Integer siteId = site.getId();
 		site.setBindDomain(domain);
 		sqlDAO.save(site);
 		if (siteId != null && siteId > 0 && !oldDomain.equals(domain)) {
@@ -135,7 +148,6 @@ public class SiteServiceImpl implements SiteService {
 			mqBean.setSimpleSite(new SimpleSite(site));
 			updateDomainServers(mqBean);
 		}
-		return BaseVO.success();
 	}
 
 	private boolean isReservedBindDomain(String bindDomain){

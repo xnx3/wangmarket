@@ -75,12 +75,12 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
-	public void resolvesUnboundSiteIdsOutsideThePublicWebRoot() throws Exception {
+	public void resolvesUnboundSiteIdsUnderTheSeoWebRoot() throws Exception {
 		Site site = new Site();
 		site.setBindDomain("");
 		assertThrows(IOException.class, () -> SeparatedSitePublisher.deploymentDirectory(site));
 		site.setId(14);
-		assertEquals("/mnt/wangmarket-drafts/14", SeparatedSitePublisher.deploymentDirectory(site));
+		assertEquals("/mnt/web/14", SeparatedSitePublisher.deploymentDirectory(site));
 		site.setBindDomain(" EXAMPLE.COM ");
 		assertEquals("/mnt/web/example.com", SeparatedSitePublisher.deploymentDirectory(site));
 	}
@@ -90,7 +90,7 @@ public class SeparatedSitePublisherTest {
 		Site site = new Site();
 		site.setId(14);
 		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "42.html", path ->
-				assertEquals("/mnt/wangmarket-drafts/14/42.html", path));
+				assertEquals("/mnt/web/14/42.html", path));
 		assertEquals(BaseVO.SUCCESS, result.getResult());
 	}
 
