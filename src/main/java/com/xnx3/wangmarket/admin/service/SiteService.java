@@ -29,6 +29,9 @@ public interface SiteService {
 
 	/** 校验绑定域名是否可用。 */
 	public BaseVO validateBindDomain(String bindDomain, int currentSiteId);
+
+	/** 更新当前站点的绑定域名，成功时返回保存后的站点。 */
+	public SiteVO updateBindDomain(int siteId, String bindDomain);
 	
 	
 	/**

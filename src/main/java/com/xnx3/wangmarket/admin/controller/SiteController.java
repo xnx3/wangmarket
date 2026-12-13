@@ -89,7 +89,7 @@ public class SiteController extends BaseController {
 			ActionLogUtil.insert(request, "保存网站信息",s.toString());
 			return success(model, s.getId()>0? "保存网站成功！":"创建网站成功！", Func.getConsoleRedirectUrl());
 		}else{
-			return error(model, "保存失败！");
+			return error(model, siteVO.getInfo());
 		}
 	}
 //	
@@ -193,35 +193,15 @@ public class SiteController extends BaseController {
 	@ResponseBody
 	public BaseVO updateBindDomain(Model model,HttpServletRequest request,
 			@RequestParam(value = "bindDomain", required = false , defaultValue="") String bindDomain){
-		bindDomain = DomainUtil.normalizeBindDomain(bindDomain);
-		if(bindDomain == null){
-			return error("域名格式不正确");
+		SiteVO result = siteService.updateBindDomain(getSiteId(), bindDomain);
+		if(result.getResult() != BaseVO.SUCCESS){
+			return error(result.getInfo());
 		}
-		BaseVO validation = siteService.validateBindDomain(bindDomain, getSiteId());
-		if(validation.getResult() != BaseVO.SUCCESS){
-			return validation;
-		}
-		
-		//不填写时解除之前的域名绑定。
-		
-		//v2.1更新，直接从Session中拿site.id
-		Site site = sqlService.findById(Site.class, getSiteId());
-		String oldBindDomain = site.getBindDomain();
-		site.setBindDomain(bindDomain);
-		sqlService.save(site);
-		BaseVO vo = new BaseVO();
-		
-		//更新域名服务器
-		MQBean mqBean = new MQBean();
-		mqBean.setType(MQBean.TYPE_BIND_DOMAIN);
-		mqBean.setOldValue(oldBindDomain);
-		mqBean.setSimpleSite(new SimpleSite(site));
-		siteService.updateDomainServers(mqBean);
-		
-		//刷新Session缓存
+		// 远端配置和数据库保存成功后，再刷新后台会话中的域名。
+		Site site = result.getSite();
 		SessionUtil.setSite(site);
 		ActionLogUtil.insertUpdateDatabase(request, "修改站点绑定的域名", site.getBindDomain());
-		return vo;
+		return success();
 	}
 	
 	/**

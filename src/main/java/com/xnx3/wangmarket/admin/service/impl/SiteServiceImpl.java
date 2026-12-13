@@ -47,6 +47,7 @@ import com.xnx3.wangmarket.agencyadmin.entity.Agency;
 import com.xnx3.wangmarket.domain.bean.MQBean;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
 import com.xnx3.wangmarket.domain.mq.DomainMQ;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 import net.sf.json.JSONObject;
 
@@ -84,6 +85,57 @@ public class SiteServiceImpl implements SiteService {
 			vo.setBaseVO(BaseVO.FAILURE, "此域名已经被绑定过了！");
 		}
 		return vo;
+	}
+
+	@Override
+	public synchronized SiteVO updateBindDomain(int siteId, String bindDomain) {
+		Site site = siteId > 0 ? sqlDAO.findById(Site.class, siteId) : null;
+		SiteVO result = new SiteVO();
+		if (site == null) {
+			result.setBaseVO(BaseVO.FAILURE, "当前站点不存在，请重新登录");
+			return result;
+		}
+		BaseVO saved = saveWithBindDomain(site, bindDomain);
+		result.setBaseVO(saved.getResult(), saved.getInfo());
+		if (saved.getResult() == BaseVO.SUCCESS) {
+			result.setSite(site);
+		}
+		return result;
+	}
+
+	/** 两个站点保存入口共用域名校验。SEO 首次绑定需先完成远端配置，再保存到数据库。 */
+	private synchronized BaseVO saveWithBindDomain(Site site, String requestedDomain) {
+		String domain = DomainUtil.normalizeBindDomain(requestedDomain);
+		if (domain == null) {
+			return BaseVO.failure("域名格式不正确");
+		}
+		Integer siteId = site.getId();
+		BaseVO validation = validateBindDomain(domain, siteId == null ? 0 : siteId);
+		if (validation.getResult() != BaseVO.SUCCESS) {
+			return validation;
+		}
+		String oldDomain = site.getBindDomain() == null ? "" : site.getBindDomain();
+		if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO
+				&& !domain.equals(DomainUtil.normalizeBindDomain(oldDomain))) {
+			// SEO 当前只接入首次绑定，避免改库后遗留旧域名的公开访问配置。
+			if (!oldDomain.isEmpty()) {
+				return BaseVO.failure("SEO 分离发布站点暂不支持更换或解除已绑定的域名");
+			}
+			BaseVO configured = SeoDomainBinding.bind(domain);
+			if (configured.getResult() != BaseVO.SUCCESS) {
+				return configured;
+			}
+		}
+		site.setBindDomain(domain);
+		sqlDAO.save(site);
+		if (siteId != null && siteId > 0 && !oldDomain.equals(domain)) {
+			MQBean mqBean = new MQBean();
+			mqBean.setType(MQBean.TYPE_BIND_DOMAIN);
+			mqBean.setOldValue(oldDomain);
+			mqBean.setSimpleSite(new SimpleSite(site));
+			updateDomainServers(mqBean);
+		}
+		return BaseVO.success();
 	}
 
 	private boolean isReservedBindDomain(String bindDomain){
@@ -772,7 +824,6 @@ public class SiteServiceImpl implements SiteService {
 		}
 
 		Site site;
-		String oldBindDomain;
 		if(s.getId() != null && s.getId() > 0){
 			//编辑
 			//取出当前登陆的站点的信息
@@ -787,13 +838,11 @@ public class SiteServiceImpl implements SiteService {
 				baseVO.setBaseVO(BaseVO.FAILURE, "站点不属于您，无法操作！");
 				return baseVO;
 			}
-			oldBindDomain = site.getBindDomain() == null ? "" : site.getBindDomain();
 		}else{
 			site = new Site();
 			site.setAddtime(DateUtil.timeForUnix10());
 			site.setUserid(siteUserId);
 			site.setDomain(siteUserId+DateUtil.currentDate("mmss"));
-			oldBindDomain = "";
 		}
 		
 		site.setAddress(s.getAddress());
@@ -803,17 +852,6 @@ public class SiteServiceImpl implements SiteService {
 		site.setmShowBanner(s.getmShowBanner());
 		site.setPhone(s.getPhone());
 		site.setQq(StringUtil.filterXss(s.getQq()));
-		String bindDomain = DomainUtil.normalizeBindDomain(s.getBindDomain());
-		if(bindDomain == null){
-			baseVO.setBaseVO(BaseVO.FAILURE, "域名格式不正确");
-			return baseVO;
-		}
-		BaseVO bindDomainVO = validateBindDomain(bindDomain, site.getId() == null ? 0 : site.getId());
-		if(bindDomainVO.getResult() != BaseVO.SUCCESS){
-			baseVO.setBaseVO(BaseVO.FAILURE, bindDomainVO.getInfo());
-			return baseVO;
-		}
-		site.setBindDomain(bindDomain);
 		site.setExpiretime(s.getExpiretime());
 		
 		if(s.getClient() - Site.CLIENT_PC == 0){
@@ -872,13 +910,10 @@ public class SiteServiceImpl implements SiteService {
 			site.setAboutUsCid(0);
 		}
 		
-		sqlDAO.save(site);
-		if(s.getId() != null && s.getId() > 0 && !oldBindDomain.equals(bindDomain)){
-			MQBean mqBean = new MQBean();
-			mqBean.setType(MQBean.TYPE_BIND_DOMAIN);
-			mqBean.setOldValue(oldBindDomain);
-			mqBean.setSimpleSite(new SimpleSite(site));
-			updateDomainServers(mqBean);
+		BaseVO bindDomainVO = saveWithBindDomain(site, s.getBindDomain());
+		if(bindDomainVO.getResult() != BaseVO.SUCCESS){
+			baseVO.setBaseVO(BaseVO.FAILURE, bindDomainVO.getInfo());
+			return baseVO;
 		}
 		if(site.getId() > 0){
 			List<SiteColumn> columnList = new ArrayList<SiteColumn>();

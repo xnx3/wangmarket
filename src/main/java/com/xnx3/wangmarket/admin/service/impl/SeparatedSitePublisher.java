@@ -1,6 +1,7 @@
 package com.xnx3.wangmarket.admin.service.impl;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,6 +22,7 @@ import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 
 import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.HtmlUtils;
 
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ChannelSftp;
@@ -50,7 +52,7 @@ import cn.zvo.fileupload.storage.local.LocalStorage;
  */
 public final class SeparatedSitePublisher {
 	private static final Logger LOGGER = Logger.getLogger(SeparatedSitePublisher.class.getName());
-	private static final String WEB_ROOT = "/mnt/web/";
+	static final String WEB_ROOT = "/mnt/web/";
 	private static final String ARCHIVE_NAME = "html.zip";
 	private static final int CONNECT_TIMEOUT = 15_000;
 	private static final int COMMAND_TIMEOUT = 120_000;
@@ -88,7 +90,7 @@ public final class SeparatedSitePublisher {
 			return failure("整站发布已中断");
 		} catch (Exception e) {
 			LOGGER.log(Level.SEVERE, "站点 " + site.getId() + " 整站发布失败", e);
-			return failure("整站发布失败：" + e.getMessage());
+			return failure("整站发布失败：" + HtmlUtils.htmlEscape(String.valueOf(e.getMessage())));
 		} finally {
 			if (workspace != null) {
 				FileUtil.deleteDirectory(workspace.toFile());
@@ -153,7 +155,7 @@ public final class SeparatedSitePublisher {
 		}
 	}
 
-	/** 整站发布、插件补传和页面清理共用公网机配置。 */
+	/** 整站发布、域名绑定和公网文件操作共用公网机配置。 */
 	private static Session newSession() throws IOException, JSchException {
 		String host = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.host");
 		String username = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.username");
@@ -170,6 +172,17 @@ public final class SeparatedSitePublisher {
 		session.setConfig("StrictHostKeyChecking", "no");
 		session.setServerAliveInterval(CONNECT_TIMEOUT);
 		return session;
+	}
+
+	/** 供域名绑定执行一次远程配置，操作完成后释放 SSH 会话。 */
+	static void runRemoteCommand(String command, String step) throws IOException, JSchException, InterruptedException {
+		Session session = newSession();
+		try {
+			session.connect(CONNECT_TIMEOUT);
+			run(session, command, step);
+		} finally {
+			session.disconnect();
+		}
 	}
 
 	/** 用于整站发布成功后，沿用 TemplateCMS 的文件写入接口补传插件文件。 */
@@ -440,6 +453,14 @@ public final class SeparatedSitePublisher {
 			throws JSchException, IOException, InterruptedException {
 		ChannelExec channel = (ChannelExec) session.openChannel("exec");
 		try {
+			// 保留有限的错误输出，便于区分配置语法、权限和 Nginx 重载失败。
+			ByteArrayOutputStream error = new ByteArrayOutputStream() {
+				@Override
+				public synchronized void write(byte[] bytes, int offset, int length) {
+					super.write(bytes, offset, Math.min(length, 4_096 - count));
+				}
+			};
+			channel.setErrStream(error);
 			channel.setCommand(command);
 			channel.connect(CONNECT_TIMEOUT);
 			long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(COMMAND_TIMEOUT);
@@ -450,7 +471,9 @@ public final class SeparatedSitePublisher {
 				Thread.sleep(50);
 			}
 			if (channel.getExitStatus() != 0) {
-				throw new IOException(step + "失败，SSH 退出状态 " + channel.getExitStatus());
+				String detail = new String(error.toByteArray(), StandardCharsets.UTF_8).trim();
+				throw new IOException(step + "失败，SSH 退出状态 " + channel.getExitStatus()
+						+ (detail.isEmpty() ? "" : "：" + detail));
 			}
 		} finally {
 			channel.disconnect();
