@@ -844,6 +844,11 @@ public class TemplateController extends BaseController {
 			uploadFileVO.setBaseVO(UploadFileVO.FAILURE, "请先登录");
 			return uploadFileVO;
 		}
+		String domainError = PublishUtil.getAttachmentUploadError(getSite());
+		if (domainError != null) {
+			uploadFileVO.setBaseVO(UploadFileVO.FAILURE, domainError);
+			return uploadFileVO;
+		}
 		
 		uploadFileVO = AttachmentUtil.uploadImageByMultipartFile("site/"+getSiteId()+"/templateimage/", image);
 		if(uploadFileVO.getResult() == UploadFileVO.SUCCESS){

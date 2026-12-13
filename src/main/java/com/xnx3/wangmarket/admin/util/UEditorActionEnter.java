@@ -14,6 +14,7 @@ import com.baidu.ueditor.define.ActionMap;
 import com.xnx3.j2ee.util.SystemUtil;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 /** UEditor 操作入口，保留编辑器的上传处理及远程图片的会话权限检查。 */
 public class UEditorActionEnter extends ActionEnter {
@@ -29,10 +30,17 @@ public class UEditorActionEnter extends ActionEnter {
     @Override
     public String invoke() {
         String action = request.getParameter("action");
+        Integer type = ActionMap.mapping.get(action);
+        Site site = SessionUtil.getSite();
+        if (type != null && writesAttachment(type)) {
+            String domainError = PublishUtil.getAttachmentUploadError(site);
+            if (domainError != null) {
+                return result(domainError);
+            }
+        }
         if ("uploadimage".equals(action)) {
             // 先由编辑器完成登录、上传权限和文件校验，再处理本次上传的成功回包。
             String response = super.invoke();
-            Site site = SessionUtil.getSite();
             if (site == null) {
                 return response;
             }
@@ -90,6 +98,12 @@ public class UEditorActionEnter extends ActionEnter {
         } finally {
             ActionLogUtil.insert(request, "抓取远程图片", "请求：" + requested + "，成功：" + succeeded + "，结果：" + outcome);
         }
+    }
+
+    /** 图片、涂鸦、视频、附件和抓取图片都会写出文件，配置和列表动作不需要域名。 */
+    static boolean writesAttachment(int type) {
+        return type == ActionMap.UPLOAD_IMAGE || type == ActionMap.UPLOAD_SCRAWL
+                || type == ActionMap.UPLOAD_VIDEO || type == ActionMap.UPLOAD_FILE || type == ActionMap.CATCH_IMAGE;
     }
 
     /** 与 ActionEnter 使用相同的根目录选择规则，兼容源码目录启动。 */

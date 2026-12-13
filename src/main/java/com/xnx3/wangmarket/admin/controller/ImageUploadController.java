@@ -51,6 +51,7 @@ import com.xnx3.wangmarket.admin.vo.SiteDataVO;
 import com.xnx3.wangmarket.admin.vo.SiteVO;
 import com.xnx3.wangmarket.domain.bean.MQBean;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 import net.sf.json.JSONObject;
 
@@ -68,6 +69,12 @@ public class ImageUploadController extends BaseController {
 	@RequestMapping(value="uploadImage${url.suffix}", method = RequestMethod.POST)
 	@ResponseBody
 	public UploadFileVO uploadImage(Model model,HttpServletRequest request){
+		String domainError = PublishUtil.getAttachmentUploadError(getSite());
+		if (domainError != null) {
+			UploadFileVO rejected = new UploadFileVO();
+			rejected.setBaseVO(UploadFileVO.FAILURE, domainError);
+			return rejected;
+		}
 		int siteId = getSiteId();
 		UploadFileVO uploadFileVO = AttachmentUtil.uploadImage("site/"+siteId+"/news/", request, "image", 0);
 		

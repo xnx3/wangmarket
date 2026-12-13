@@ -3,6 +3,7 @@ package com.xnx3.wangmarket.system;
 import org.springframework.stereotype.Component;
 
 import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
+import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
 
@@ -49,6 +50,20 @@ public final class PublishUtil {
 			return "SEO 分离发布请先绑定有效域名，再" + operation;
 		}
 		return null;
+	}
+
+	/** 站点附件落盘前按数据库中的实际发布方式和域名校验，兼容其他会话刚完成绑定的情况。 */
+	public static String getAttachmentUploadError(Site site) {
+		if (site == null || site.getId() == null || DEFAULT_PUBLISH_TYPE != TYPE_SEO) {
+			return null;
+		}
+		Site currentSite = SpringUtil.getSqlService().findById(Site.class, site.getId());
+		return currentSite == null ? "站点不存在，无法上传附件"
+				: getAttachmentUploadError(currentSite, getPublishType(currentSite));
+	}
+
+	static String getAttachmentUploadError(Site site, int publishType) {
+		return publishType == TYPE_SEO ? getDomainError(site, "上传图片或附件") : null;
 	}
 
 

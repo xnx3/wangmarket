@@ -3,13 +3,25 @@ package com.xnx3.wangmarket.admin.util;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 
 import org.json.JSONObject;
 import org.junit.Test;
+import com.baidu.ueditor.define.ActionMap;
 
 public class UEditorActionEnterTest {
+    @Test
+    public void checksTheDomainForAllActionsThatWriteAttachments() {
+        for (int type : new int[] {ActionMap.UPLOAD_IMAGE, ActionMap.UPLOAD_FILE,
+                ActionMap.UPLOAD_VIDEO, ActionMap.UPLOAD_SCRAWL, ActionMap.CATCH_IMAGE}) {
+            assertTrue(UEditorActionEnter.writesAttachment(type));
+        }
+        assertFalse(UEditorActionEnter.writesAttachment(ActionMap.CONFIG));
+        assertFalse(UEditorActionEnter.writesAttachment(ActionMap.LIST_FILE));
+    }
+
     private static final String DOMAIN = "http://office.test/";
     private static final String PATH = "site/14/news/20261212/picture.png";
 

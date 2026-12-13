@@ -33,6 +33,7 @@ import com.xnx3.wangmarket.admin.entity.TemplateVar;
 import com.xnx3.wangmarket.admin.service.TemplateService;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
+import com.xnx3.wangmarket.system.PublishUtil;
 import com.xnx3.wangmarket.admin.util.TemplateUtil;
 import com.xnx3.wangmarket.admin.util.TemplateCodeUtil;
 import com.xnx3.wangmarket.admin.vo.TemplatePageListVO;
@@ -377,6 +378,11 @@ public class TemplateDevelopController extends BasePluginController {
 			MultipartHttpServletRequest multipartRequest = (MultipartHttpServletRequest) request;
 			List<MultipartFile> imageList = multipartRequest.getFiles("image");
 			if(imageList.size()>0 && !imageList.get(0).isEmpty()){
+				String domainError = PublishUtil.getAttachmentUploadError(site);
+				if (domainError != null) {
+					uploadFileVO.setBaseVO(UploadFileVO.FAILURE, domainError);
+					return uploadFileVO;
+				}
 				MultipartFile multi = imageList.get(0);
 				try {
 					uploadFileVO = AttachmentUtil.put(getExportPath()+site.getTemplateName()+"/preview.jpg", multi.getInputStream());

@@ -51,6 +51,7 @@ import com.xnx3.wangmarket.admin.service.SiteColumnService;
 import com.xnx3.wangmarket.admin.service.SiteService;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
+import com.xnx3.wangmarket.system.PublishUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
 import com.xnx3.wangmarket.admin.vo.SiteDataVO;
 import com.xnx3.wangmarket.admin.vo.SiteVO;
@@ -530,6 +531,11 @@ public class SiteController extends BaseController {
 		JSONObject json = new JSONObject();
 		Site site = getSite();
 		
+		String domainError = PublishUtil.getAttachmentUploadError(site);
+		if (domainError != null) {
+			responseJson(response, BaseVO.FAILURE, domainError);
+			return;
+		}
 		if(!(multipartFile.getContentType().equals("image/pjpeg") || multipartFile.getContentType().equals("image/jpeg") || multipartFile.getContentType().equals("image/png") || multipartFile.getContentType().equals("image/gif"))){
 			json.put("result", "0");
 			json.put("info", "请传入jpg、png、gif格式的二维码图");
@@ -571,6 +577,11 @@ public class SiteController extends BaseController {
 		JSONObject json = new JSONObject();
 		Site site = getSite();
 		
+		String domainError = PublishUtil.getAttachmentUploadError(site);
+		if (domainError != null) {
+			responseJson(response, BaseVO.FAILURE, domainError);
+			return;
+		}
 		News news = (News) sqlService.findAloneBySqlQuery("SELECT news.* FROM news WHERE news.cid = "+getSite().getAboutUsCid(), News.class);
 		if(news == null){
 			//关于我们栏目未发现

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.multipart.MultipartFile;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 import com.xnx3.DateUtil;
 import com.xnx3.j2ee.service.SqlService;
@@ -152,6 +153,10 @@ public class CarouselController extends BaseController {
 		//轮播图上传/更新
 		String oldImage = null;
 		if(imageFile != null && !imageFile.isEmpty()){
+			String domainError = PublishUtil.getAttachmentUploadError(site);
+			if (domainError != null) {
+				return error(model, domainError);
+			}
 			//判断，如果是PC端的话，不用进行压缩
 			UploadFileVO uploadFile;
 			if(site.getClient() - Site.CLIENT_PC == 0){
@@ -302,6 +307,11 @@ public class CarouselController extends BaseController {
 				//轮播图上传/更新
 				String oldImage = null;
 				if(!imageFile.isEmpty()){
+					String domainError = PublishUtil.getAttachmentUploadError(site);
+					if (domainError != null) {
+						responseJson(response, BaseVO.FAILURE, domainError);
+						return;
+					}
 					
 					//判断，如果是PC端的话，不用进行压缩
 					UploadFileVO uploadFile = AttachmentUtil.uploadImageByMultipartFile(G.getCarouselPath(site), imageFile, 0);
@@ -378,6 +388,10 @@ public class CarouselController extends BaseController {
 		//轮播图上传/更新
 		String oldImage = null;
 		if(!imageFile.isEmpty()){
+			String domainError = PublishUtil.getAttachmentUploadError(site);
+			if (domainError != null) {
+				return error(domainError);
+			}
 			//上传了图片，进行判断
 			UploadFileVO uploadFile = AttachmentUtil.uploadImageByMultipartFile(G.getCarouselPath(site), imageFile, 0);
 			if(uploadFile.getResult() == UploadFileVO.SUCCESS){

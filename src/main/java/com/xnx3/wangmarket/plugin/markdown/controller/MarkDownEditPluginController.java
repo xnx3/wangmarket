@@ -15,6 +15,7 @@ import com.xnx3.j2ee.vo.UploadFileVO;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 /**
  * markdown上传，v4.3版本转移至plugin下
@@ -32,9 +33,13 @@ public class MarkDownEditPluginController extends BasePluginController {
 		JSONObject json = new JSONObject();
 		UploadFileVO uploadFileVO = new UploadFileVO();
 		Site site = SessionUtil.getSite();
+		String domainError = PublishUtil.getAttachmentUploadError(site);
 		if(site == null){
 			json.put("success", 0);
 			json.put("success", "请先登录");
+		}else if (domainError != null) {
+			json.put("success", 0);
+			json.put("message", domainError);
 		}else{
 			uploadFileVO = AttachmentUtil.uploadImage("site/"+site.getId()+"/news/", request, "editormd-image-file", 0);
 			if(uploadFileVO.getResult() == UploadFileVO.SUCCESS){

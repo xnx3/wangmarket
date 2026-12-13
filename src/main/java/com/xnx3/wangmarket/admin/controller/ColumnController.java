@@ -7,6 +7,9 @@ import java.util.Map;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -850,6 +853,16 @@ public class ColumnController extends BaseController {
 	@ResponseBody
 	public BaseVO saveColumn(SiteColumn siteColumn,HttpServletRequest request,Model model) throws IOException{
 		Site site = getSite();
+		// 保存纯文本的栏目设置不需要域名，仅在请求带有新图标时检查。
+		if (request instanceof MultipartHttpServletRequest) {
+			MultipartFile icon = ((MultipartHttpServletRequest) request).getFile("iconFile");
+			if (icon != null && !icon.isEmpty()) {
+				String domainError = PublishUtil.getAttachmentUploadError(site);
+				if (domainError != null) {
+					return error(domainError);
+				}
+			}
+		}
 		
 		//标题，名字
 		String name = filter(siteColumn.getName());

@@ -1,6 +1,7 @@
 package com.xnx3.wangmarket.system;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -9,6 +10,20 @@ import org.junit.Test;
 import com.xnx3.wangmarket.admin.entity.Site;
 
 public class PublishUtilTest {
+	@Test
+	public void requiresABoundDomainForSeoAttachmentsOnly() {
+		Site site = new Site();
+		for (String domain : new String[] {null, "", " ", "../invalid"}) {
+			site.setBindDomain(domain);
+			assertEquals("SEO 分离发布请先绑定有效域名，再上传图片或附件",
+					PublishUtil.getAttachmentUploadError(site, PublishUtil.TYPE_SEO));
+			assertNull(PublishUtil.getAttachmentUploadError(site, PublishUtil.TYPE_WANGMARKET));
+			assertNull(PublishUtil.getAttachmentUploadError(site, PublishUtil.TYPE_CUSTOM));
+		}
+		site.setBindDomain("example.test");
+		assertNull(PublishUtil.getAttachmentUploadError(site, PublishUtil.TYPE_SEO));
+	}
+
 	@Test
 	public void defaultsToCombinedWhenSettingIsMissing() {
 		assertEquals(PublishUtil.TYPE_WANGMARKET, PublishUtil.parseDefaultPublishType(null));
