@@ -464,7 +464,7 @@ function generatehtml(){
 	$.post("/template/refreshForTemplate.do", function(data){
 		msg.close();
 		if(data.result == '1'){
-			msg.success("操作成功");
+			msg.success(data.info || "操作成功");
 	 	}else if(data.result == '0'){
 	 		msg.failure(data.info);
 	 	}else{

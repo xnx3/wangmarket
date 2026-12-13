@@ -862,6 +862,14 @@ public class TemplateController extends BaseController {
 	@ResponseBody
 	public BaseVO refreshForTemplate(Model model,HttpServletRequest request){
 		ActionLogUtil.insert(request, "CMS模式下，刷新生成整站");
+		Site site = getSite();
+		if (site != null && PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO) {
+			// 用数据库中的发布方式和域名选生成目录，避免使用其他会话变更前的配置。
+			site = sqlService.findById(Site.class, site.getId());
+			if (site == null) {
+				return error("当前站点不存在，请重新登录");
+			}
+		}
 		
 		//提前判断一下，是否使用的是阿里云OSS存储，并且没有配置OSS
 //		if(AttachmentUtil.isMode(AttachmentUtil.MODE_ALIYUN_OSS) && OSSUtil.getOSSClient() == null){
@@ -869,7 +877,7 @@ public class TemplateController extends BaseController {
 //		}
 		
 		try {
-			BaseVO vo = GenerateSitePluginManage.generateSiteBefore(request, getSite());
+			BaseVO vo = GenerateSitePluginManage.generateSiteBefore(request, site);
 			if(vo.getResult() - BaseVO.FAILURE == 0){
 				return vo;
 			}
@@ -880,7 +888,7 @@ public class TemplateController extends BaseController {
 		
 		GenerateSiteVO vo;
 		try {
-			vo = templateService.generateSiteHTML(request, getSite());
+			vo = templateService.generateSiteHTML(request, site);
 		} catch (IllegalArgumentException | IllegalStateException e) {
 			return error(e.getMessage());
 		}
@@ -888,17 +896,21 @@ public class TemplateController extends BaseController {
 			return vo;
 		}
 		
-		boolean seoPublish = PublishUtil.getPublishType(getSite()) == PublishUtil.TYPE_SEO;
+		boolean seoPublish = PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO;
+		if (seoPublish && "".equals(DomainUtil.normalizeBindDomain(site.getBindDomain()))) {
+			// 按站点编号保存的页面尚未上线。依赖公网已更新的完成插件等到正式发布再运行。
+			return success("整站已生成。绑定域名后，再生成一次即可发布");
+		}
 		// SEO 直读公网机上的页面。使用原存储流程的站点继续按原规则刷新前台缓存。
 		if(!seoPublish && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
-			SimpleSite simpleSite = new SimpleSite(getSite());
+			SimpleSite simpleSite = new SimpleSite(site);
 			String content = new com.xnx3.wangmarket.domain.bean.PluginMQ(com.xnx3.wangmarket.admin.util.SessionUtil.getSite()).jsonAppend(net.sf.json.JSONObject.fromObject(com.xnx3.j2ee.util.EntityUtil.entityToMap(simpleSite))).toString();
 			com.xnx3.wangmarket.domain.mq.DomainMQ.send(CleanIOCacheMQListener.CLEAN_IO_CACHE_MQ_NAME, content);
 		}
 		
 		//生成整站成功，那么执行成功的插件
 		try {
-			GenerateSitePluginManage.generateSiteFinish(request, getSite(), vo.getSiteColumnMap(), vo.getNewsMap(), vo.getNewsDataMap(), vo.getTemplate());
+			GenerateSitePluginManage.generateSiteFinish(request, site, vo.getSiteColumnMap(), vo.getNewsMap(), vo.getNewsDataMap(), vo.getTemplate());
 		} catch (InstantiationException | IllegalAccessException | NoSuchMethodException | SecurityException
 				| IllegalArgumentException | InvocationTargetException e) {
 			e.printStackTrace();

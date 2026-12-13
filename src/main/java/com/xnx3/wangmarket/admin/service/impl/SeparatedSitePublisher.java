@@ -53,6 +53,7 @@ import cn.zvo.fileupload.storage.local.LocalStorage;
 public final class SeparatedSitePublisher {
 	private static final Logger LOGGER = Logger.getLogger(SeparatedSitePublisher.class.getName());
 	static final String WEB_ROOT = "/mnt/web/";
+	private static final String DRAFT_ROOT = "/mnt/wangmarket-drafts/";
 	private static final String ARCHIVE_NAME = "html.zip";
 	private static final int CONNECT_TIMEOUT = 15_000;
 	private static final int COMMAND_TIMEOUT = 120_000;
@@ -65,12 +66,9 @@ public final class SeparatedSitePublisher {
 	 * 先完成整站生成，再连接公网机。生成或部署失败时沿用后台原有的失败响应。
 	 */
 	static GenerateSiteVO publish(Site site, Function<GenerateHtmlInterface, GenerateSiteVO> generate) {
-		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
-		if (domain == null || domain.isEmpty()) {
-			return failure("分离部署发布网站前，请先绑定有效域名");
-		}
 		Path workspace = null;
 		try {
+			String target = deploymentDirectory(site);
 			// 生成前检查公网机配置，等页面打包完成后再建立 SSH 连接。
 			Session session = newSession();
 			// 每次生成使用独立目录，压缩包只包含本次生成的页面。
@@ -81,9 +79,9 @@ public final class SeparatedSitePublisher {
 				return result;
 			}
 			Path archive = createArchive(pages, workspace);
-			deploy(session, domain, archive);
+			deploy(session, target, archive);
 			// 整站部署成功后，完成回调写出的站点地图等文件直接上传到本次发布的目录。
-			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(domain, SeparatedSitePublisher::uploadPublishedFile));
+			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(target, SeparatedSitePublisher::uploadPublishedFile));
 			return result;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -96,6 +94,21 @@ public final class SeparatedSitePublisher {
 				FileUtil.deleteDirectory(workspace.toFile());
 			}
 		}
+	}
+
+	/** 无域名的页面按站点编号存放在 Nginx 站点根目录之外。发布和页面清理使用同一个位置。 */
+	static String deploymentDirectory(Site site) throws IOException {
+		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
+		if (domain == null) {
+			throw new IOException("站点绑定的域名格式不正确");
+		}
+		if (!domain.isEmpty()) {
+			return WEB_ROOT + domain;
+		}
+		if (site.getId() == null || site.getId() <= 0) {
+			throw new IOException("站点编号无效，无法确定生成目录");
+		}
+		return DRAFT_ROOT + site.getId();
 	}
 
 	/** 写出页面时沿用整站生成的路径规则，保留模板原本的 UTF-8 内容。 */
@@ -123,12 +136,15 @@ public final class SeparatedSitePublisher {
 		return workspace.resolve(ARCHIVE_NAME);
 	}
 
-	private static void deploy(Session session, String domain, Path archive)
+	private static void deploy(Session session, String target, Path archive)
 			throws IOException, JSchException, SftpException, InterruptedException {
 		// 域名已由 DomainUtil 校验。临时目录名由服务端生成，避免两次发布共用上传文件。
 		String staging = WEB_ROOT + ".wangmarket-publish-" + UUID.randomUUID();
 		String remoteArchive = staging + "/" + ARCHIVE_NAME;
-		String live = WEB_ROOT + domain;
+		int separator = target.lastIndexOf('/');
+		String lock = target.substring(0, separator + 1) + "." + target.substring(separator + 1) + ".publish.lock";
+		// 未绑定的输出目录独立于 Nginx，发布账号首次创建时限制其他系统用户读取。
+		String prepareDraftRoot = target.startsWith(DRAFT_ROOT) ? "mkdir -p -m 700 -- " + DRAFT_ROOT + " && " : "";
 
 		// 同一会话负责传包与执行部署，发布结束即释放。
 		try {
@@ -137,11 +153,11 @@ public final class SeparatedSitePublisher {
 			try {
 				upload(session, archive, remoteArchive);
 				// 沿用 SEO 的覆盖发布语义，保留站点目录中已上传的附件。
-				run(session, "unzip -oq " + remoteArchive + " -d " + staging + "/pages"
+				run(session, prepareDraftRoot + "unzip -oq " + remoteArchive + " -d " + staging + "/pages"
 						+ " && test -f " + staging + "/pages/index.html"
-						+ " && mkdir -p -- " + live
-						+ " && flock -w 60 " + WEB_ROOT + "." + domain + ".publish.lock"
-						+ " cp -r -- " + staging + "/pages/. " + live + "/",
+						+ " && mkdir -p -- " + target
+						+ " && flock -w 60 " + lock
+						+ " cp -r -- " + staging + "/pages/. " + target + "/",
 						"解包并部署网站");
 			} finally {
 				try {
@@ -186,13 +202,13 @@ public final class SeparatedSitePublisher {
 	}
 
 	/** 用于整站发布成功后，沿用 TemplateCMS 的文件写入接口补传插件文件。 */
-	static GenerateHtmlInterface publishedFileWriter(String domain, RemoteFileUpload upload) {
+	static GenerateHtmlInterface publishedFileWriter(String target, RemoteFileUpload upload) {
 		return (text, path) -> {
 			String pathError = SitePageUtil.relativePathError(path);
 			if (pathError != null) {
 				return BaseVO.failure(pathError);
 			}
-			String remotePath = WEB_ROOT + domain + "/" + path;
+			String remotePath = target + "/" + path;
 			byte[] content = text.getBytes(StandardCharsets.UTF_8);
 			Exception lastFailure;
 			int attempts = 0;
@@ -223,10 +239,6 @@ public final class SeparatedSitePublisher {
 	}
 
 	static BaseVO deletePublishedPage(Site site, String filename, RemoteFileDelete delete) {
-		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
-		if (domain == null || domain.isEmpty()) {
-			return BaseVO.failure("站点未绑定有效域名，无法确定公网页面的目录");
-		}
 		String pathError = SitePageUtil.relativePathError(filename, "文章 HTML 文件名");
 		if (pathError != null) {
 			return BaseVO.failure(pathError);
@@ -235,7 +247,7 @@ public final class SeparatedSitePublisher {
 			return BaseVO.failure("公网页面清理只接受单个 .html 文件名");
 		}
 		try {
-			delete.remove(WEB_ROOT + domain + "/" + filename);
+			delete.remove(deploymentDirectory(site) + "/" + filename);
 			return BaseVO.success();
 		} catch (IOException | JSchException | SftpException e) {
 			// 补删或重复清理同一页面时，服务端可能返回文件不存在。

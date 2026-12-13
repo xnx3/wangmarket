@@ -75,10 +75,30 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
+	public void resolvesUnboundSiteIdsOutsideThePublicWebRoot() throws Exception {
+		Site site = new Site();
+		site.setBindDomain("");
+		assertThrows(IOException.class, () -> SeparatedSitePublisher.deploymentDirectory(site));
+		site.setId(14);
+		assertEquals("/mnt/wangmarket-drafts/14", SeparatedSitePublisher.deploymentDirectory(site));
+		site.setBindDomain(" EXAMPLE.COM ");
+		assertEquals("/mnt/web/example.com", SeparatedSitePublisher.deploymentDirectory(site));
+	}
+
+	@Test
+	public void cleansUpAnUnboundSitesGeneratedArticleInItsOwnDirectory() {
+		Site site = new Site();
+		site.setId(14);
+		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "42.html", path ->
+				assertEquals("/mnt/wangmarket-drafts/14/42.html", path));
+		assertEquals(BaseVO.SUCCESS, result.getResult());
+	}
+
+	@Test
 	public void uploadsTheSiteMapToThePublishedDirectoryAndStopsAfterSuccess() {
 		AtomicInteger attempts = new AtomicInteger();
 		String sitemap = "<urlset><!-- 站点地图 --></urlset>";
-		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("example.com", (content, path) -> {
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com", (content, path) -> {
 			assertEquals("/mnt/web/example.com/sitemap.xml", path);
 			assertEquals(sitemap, new String(content, StandardCharsets.UTF_8));
 			if (attempts.incrementAndGet() == 1) {
@@ -93,7 +113,7 @@ public class SeparatedSitePublisherTest {
 	@Test
 	public void reportsTheLastUploadFailureAfterThreeAttempts() {
 		AtomicInteger attempts = new AtomicInteger();
-		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("example.com", (content, path) -> {
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com", (content, path) -> {
 			throw new IOException("传输失败 " + attempts.incrementAndGet());
 		});
 
@@ -105,7 +125,7 @@ public class SeparatedSitePublisherTest {
 
 	@Test
 	public void rejectsAPluginPathOutsideThePublishedDirectoryBeforeUpload() {
-		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("example.com", (content, path) -> {
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com", (content, path) -> {
 			throw new AssertionError("路径无效时不应尝试上传");
 		});
 		assertEquals(BaseVO.FAILURE, writer.putStringFile("<urlset/>", "../sitemap.xml").getResult());
