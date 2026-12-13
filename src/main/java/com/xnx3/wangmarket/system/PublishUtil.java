@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 
 import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
 import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.util.DomainUtil;
 
 /**
  * 根据站点设置和全局部署配置选择整站发布方式。
@@ -40,6 +41,16 @@ public final class PublishUtil {
 		}
 		return defaultPublishType;
 	}
+
+	/** 生成与上传共用域名要求，提示调用方在开始写文件前结束本次操作。 */
+	public static String getDomainError(Site site, String operation) {
+		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
+		if (domain == null || domain.isEmpty()) {
+			return "SEO 分离发布请先绑定有效域名，再" + operation;
+		}
+		return null;
+	}
+
 
 	/**
 	 * 缺少配置时兼容旧安装。已填写的值必须是有效模式，避免误用同机部署。

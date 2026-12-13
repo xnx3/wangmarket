@@ -51,6 +51,7 @@ import com.xnx3.wangmarket.admin.cache.Template;
 import com.xnx3.wangmarket.admin.cache.TemplateCMS;
 import com.xnx3.wangmarket.admin.entity.InputModel;
 import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.entity.SiteColumn;
 import com.xnx3.wangmarket.admin.entity.TemplatePage;
 import com.xnx3.wangmarket.admin.entity.TemplatePageData;
@@ -65,7 +66,6 @@ import com.xnx3.wangmarket.admin.service.SiteColumnService;
 import com.xnx3.wangmarket.admin.service.SiteService;
 import com.xnx3.wangmarket.admin.service.TemplateService;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
-import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
 import com.xnx3.wangmarket.admin.util.TemplateAdminMenuUtil;
 import com.xnx3.wangmarket.admin.util.TemplateUtil;
@@ -869,6 +869,13 @@ public class TemplateController extends BaseController {
 			if (site == null) {
 				return error("当前站点不存在，请重新登录");
 			}
+			if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO) {
+				// 在调用生成前插件之前拦截，防止插件或生成器写出未绑定站点的文件。
+				String domainError = PublishUtil.getDomainError(site, "生成整站");
+				if (domainError != null) {
+					return error(domainError);
+				}
+			}
 		}
 		
 		//提前判断一下，是否使用的是阿里云OSS存储，并且没有配置OSS
@@ -897,10 +904,6 @@ public class TemplateController extends BaseController {
 		}
 		
 		boolean seoPublish = PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO;
-		if (seoPublish && "".equals(DomainUtil.normalizeBindDomain(site.getBindDomain()))) {
-			// 按站点编号保存的页面尚未上线。依赖公网已更新的完成插件等到正式发布再运行。
-			return success("整站已生成。绑定域名后即可访问已生成的页面");
-		}
 		// SEO 直读公网机上的页面。使用原存储流程的站点继续按原规则刷新前台缓存。
 		if(!seoPublish && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
 			SimpleSite simpleSite = new SimpleSite(site);

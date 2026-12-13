@@ -72,6 +72,10 @@ public final class SeparatedSitePublisher {
 	 * 先完成整站生成，再连接公网机。生成或部署失败时沿用后台原有的失败响应。
 	 */
 	static GenerateSiteVO publish(Site site, Function<GenerateHtmlInterface, GenerateSiteVO> generate) {
+		String domainError = PublishUtil.getDomainError(site, "生成整站");
+		if (domainError != null) {
+			return failure(domainError);
+		}
 		Path workspace = null;
 		try {
 			String target = deploymentDirectory(site);
@@ -85,22 +89,7 @@ public final class SeparatedSitePublisher {
 				return result;
 			}
 			Path archive = createArchive(pages, workspace);
-			if ("".equals(DomainUtil.normalizeBindDomain(site.getBindDomain()))) {
-				// 生成期间可能已完成绑定。发布时重新确认，避免把已改名的目录创建回来。
-				synchronized (siteLock(site.getId())) {
-					Site currentSite = SpringUtil.getSqlService().findById(Site.class, site.getId());
-					if (currentSite == null || PublishUtil.getPublishType(currentSite) != PublishUtil.TYPE_SEO
-							|| !"".equals(DomainUtil.normalizeBindDomain(currentSite.getBindDomain()))) {
-							return failure("站点发布配置已变更，请重新生成整站");
-					}
-					if (isBoundNumericDomain(site.getId())) {
-						return failure("站点编号与已有的绑定域名冲突，请管理员检查");
-					}
-					deploy(session, target, archive, true);
-				}
-			} else {
-				deploy(session, target, archive, false);
-			}
+			deploy(session, target, archive);
 			// 整站部署成功后，完成回调写出的站点地图等文件直接上传到本次发布的目录。
 			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(target, SeparatedSitePublisher::uploadPublishedFile));
 			return result;
@@ -117,19 +106,13 @@ public final class SeparatedSitePublisher {
 		}
 	}
 
-	/** 未绑定域名的页面按站点编号存放。首次绑定时直接改名为域名目录。 */
+	/** SEO 整站及单页操作只使用已绑定的域名目录。 */
 	static String deploymentDirectory(Site site) throws IOException {
-		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
-		if (domain == null) {
-			throw new IOException("站点绑定的域名格式不正确");
+		String domainError = PublishUtil.getDomainError(site, "操作公网文件");
+		if (domainError != null) {
+			throw new IOException(domainError);
 		}
-		if (!domain.isEmpty()) {
-			return WEB_ROOT + domain;
-		}
-		if (site.getId() == null || site.getId() <= 0) {
-			throw new IOException("站点编号无效，无法确定生成目录");
-		}
-		return WEB_ROOT + site.getId();
+		return WEB_ROOT + DomainUtil.normalizeBindDomain(site.getBindDomain());
 	}
 
 	/** 同一后台内，首次绑定与该站点未绑定的部署、清理共用锁。 */
@@ -172,13 +155,11 @@ public final class SeparatedSitePublisher {
 		return workspace.resolve(ARCHIVE_NAME);
 	}
 
-	private static void deploy(Session session, String target, Path archive, boolean draft)
+	private static void deploy(Session session, String target, Path archive)
 			throws IOException, JSchException, SftpException, InterruptedException {
 		// 域名已由 DomainUtil 校验。临时目录名由服务端生成，避免两次发布共用上传文件。
 		String staging = WEB_ROOT + ".wangmarket-publish-" + UUID.randomUUID();
 		String remoteArchive = staging + "/" + ARCHIVE_NAME;
-		// 编号目录只供发布账号使用。绑定后由域名配置指向改名后的目录。
-		String createTarget = "mkdir -p " + (draft ? "-m 700 " : "") + "-- " + target;
 
 		// 同一会话负责传包与执行部署，发布结束即释放。
 		try {
@@ -190,7 +171,7 @@ public final class SeparatedSitePublisher {
 				run(session, "unzip -oq " + remoteArchive + " -d " + staging + "/pages"
 						+ " && test -f " + staging + "/pages/index.html"
 						+ " && flock -w 60 " + publishLock(target) + " /bin/sh -c 'test ! -L " + target
-						+ " && " + createTarget + " && cp -r -- " + staging + "/pages/. " + target + "/'",
+						+ " && mkdir -p -- " + target + " && cp -r -- " + staging + "/pages/. " + target + "/'",
 						"解包并部署网站");
 			} finally {
 				try {
@@ -321,7 +302,17 @@ public final class SeparatedSitePublisher {
 			return BaseVO.failure("公网页面清理只接受单个 .html 文件名");
 		}
 		try {
-			delete.remove(deploymentDirectory(site) + "/" + filename);
+			// 旧版编号目录仍可能在首次绑定时上线，删除文章时需要清理它的旧页面。
+			String target;
+			if ("".equals(DomainUtil.normalizeBindDomain(site.getBindDomain()))) {
+				if (site.getId() == null || site.getId() <= 0) {
+					return BaseVO.success();
+				}
+				target = WEB_ROOT + site.getId();
+			} else {
+				target = deploymentDirectory(site);
+			}
+			delete.remove(target + "/" + filename);
 			return BaseVO.success();
 		} catch (IOException | JSchException | SftpException e) {
 			// 补删或重复清理同一页面时，服务端可能返回文件不存在。

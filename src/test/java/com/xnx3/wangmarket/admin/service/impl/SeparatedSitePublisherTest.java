@@ -75,12 +75,18 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
-	public void resolvesUnboundSiteIdsUnderTheSeoWebRoot() throws Exception {
+	public void requiresABoundDomainBeforeGeneratingOrChoosingAPublishDirectory() throws Exception {
 		Site site = new Site();
-		site.setBindDomain("");
-		assertThrows(IOException.class, () -> SeparatedSitePublisher.deploymentDirectory(site));
 		site.setId(14);
-		assertEquals("/mnt/web/14", SeparatedSitePublisher.deploymentDirectory(site));
+		for (String domain : new String[] {null, "", " "}) {
+			site.setBindDomain(domain);
+			assertThrows(IOException.class, () -> SeparatedSitePublisher.deploymentDirectory(site));
+			BaseVO result = SeparatedSitePublisher.publish(site, output -> {
+				throw new AssertionError("未绑定域名时不应开始生成");
+			});
+			assertEquals(BaseVO.FAILURE, result.getResult());
+			assertTrue(result.getInfo().contains("先绑定有效域名，再生成整站"));
+		}
 		site.setBindDomain(" EXAMPLE.COM ");
 		assertEquals("/mnt/web/example.com", SeparatedSitePublisher.deploymentDirectory(site));
 	}
