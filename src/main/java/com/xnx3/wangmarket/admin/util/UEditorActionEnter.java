@@ -65,10 +65,6 @@ public class UEditorActionEnter extends ActionEnter {
         int requested = 0;
         int succeeded = 0;
         String outcome = "失败";
-        FileUpload editorUpload = ConfigManager.getFileUpload();
-        String localRoot = new File(getConfigRoot()).getPath() + File.separator;
-        String editorDomain = editorUpload.getDomain();
-        String projectName = com.baidu.qikemi.packages.utils.SystemUtil.getProjectName();
         try {
             if (!SessionUtil.isAllowUploadForUEditor()) {
                 return result("不允许上传文件，可能是您允许上传的存储空间已满");
@@ -87,15 +83,7 @@ public class UEditorActionEnter extends ActionEnter {
             try (RemoteImageCapture capture = new RemoteImageCapture(config)) {
                 if (sources != null) {
                     for (String source : sources) {
-                        JSONObject item = capture.capture(source);
-                        if ("SUCCESS".equals(item.optString("state")) && site != null
-                                && editorUpload.isStorage(LocalStorage.class)) {
-                            String originalUrl = item.optString("url");
-                            String path = imageStoragePath(originalUrl, editorDomain, projectName);
-                            String publicUrl = SeparatedSitePublisher.syncUploadedNewsImage(
-                                    site.getId(), path, originalUrl, localRoot);
-                            item.put("url", publicUrl);
-                        }
+                        JSONObject item = capture.capture(source, site);
                         list.put(item);
                         if ("SUCCESS".equals(item.optString("state"))) {
                             succeeded++;

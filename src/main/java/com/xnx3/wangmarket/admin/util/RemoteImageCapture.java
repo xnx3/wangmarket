@@ -31,6 +31,10 @@ import com.baidu.ueditor.ConfigManager;
 import com.baidu.ueditor.PathFormat;
 import com.baidu.ueditor.define.MIMEType;
 import com.xnx3.j2ee.util.SystemUtil;
+import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
+import cn.zvo.fileupload.FileUpload;
+import cn.zvo.fileupload.storage.local.LocalStorage;
 import cn.zvo.fileupload.vo.UploadFileVO;
 
 /** 远程图片连接及保存，使用独立客户端，不继承代理、Cookie 或登录凭据。 */
@@ -68,7 +72,7 @@ final class RemoteImageCapture implements Closeable {
                 .disableAuthCaching().disableContentCompression().build();
     }
 
-    JSONObject capture(String source) {
+    JSONObject capture(String source, Site site) {
         JSONObject result = new JSONObject().put("source", source == null ? "" : source);
         File temporary = null;
         long deadline = Math.min(batchDeadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(30));
@@ -108,14 +112,26 @@ final class RemoteImageCapture implements Closeable {
                     if (!path.matches("[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*\\.(png|jpg|jpeg|gif|bmp)")) {
                         throw new IOException("图片保存路径不正确");
                     }
+                    FileUpload uploader = ConfigManager.getFileUpload();
                     UploadFileVO uploaded;
                     try (InputStream input = new FileInputStream(temporary)) {
-                        uploaded = ConfigManager.getFileUpload().upload(path, input, false);
+                        uploaded = uploader.upload(path, input, false);
                     }
                     if (uploaded == null || uploaded.getResult() != UploadFileVO.SUCCESS) {
                         throw new IOException("图片保存失败");
                     }
-                    return result.put("state", "SUCCESS").put("url", uploaded.getUrl());
+                    // 抓图由附件组件保存，直接使用它的实际目录和保存路径，避免从访问地址反推文件位置。
+                    String url = uploaded.getUrl();
+                    if (site != null && uploader.getStorage() instanceof LocalStorage) {
+                        String root = ((LocalStorage) uploader.getStorage()).getLocalFilePath();
+                        try {
+                            url = SeparatedSitePublisher.syncUploadedNewsImage(site.getId(), path, url, root);
+                        } catch (IOException e) {
+                            // 只标记本张失败，保留 source 供编辑器匹配同批其他图片。
+                            return result.put("state", e.getMessage());
+                        }
+                    }
+                    return result.put("state", "SUCCESS").put("url", url);
                 }
             }
         } catch (Exception e) {
