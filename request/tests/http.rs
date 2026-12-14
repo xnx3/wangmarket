@@ -24,6 +24,10 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     fs::create_dir_all(directory.join("fileupload"))?;
     fs::write(directory.join("index.html"), "site home")?;
     fs::write(directory.join("fileupload/photo.png"), b"photo")?;
+    fs::write(directory.join("fileupload/index.html"), "files home")?;
+    fs::write(directory.join(".unpublished"), "local fixture")?;
+    fs::write(temp.path().join("outside.txt"), "local fixture")?;
+    std::os::unix::fs::symlink("../../outside.txt", directory.join("fileupload/link.txt"))?;
     let address = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let socket = temp.path().join("control.sock");
     let application = || {
@@ -60,16 +64,18 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         assert!(child.wait()?.success());
         Ok(())
     };
-    let request = |host: &str, target: &str, range: &str| -> io::Result<String> {
+    let request_raw = |request: String| -> io::Result<String> {
         let mut connection = TcpStream::connect(address)?;
         connection.set_read_timeout(Some(Duration::from_secs(5)))?;
-        write!(
-            connection,
-            "GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{range}\r\n"
-        )?;
+        connection.write_all(request.as_bytes())?;
         let mut response = String::new();
         connection.read_to_string(&mut response)?;
         Ok(response)
+    };
+    let request = |host: &str, target: &str, extra_headers: &str| -> io::Result<String> {
+        request_raw(format!(
+            "GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{extra_headers}\r\n"
+        ))
     };
 
     let service = start()?;
@@ -85,12 +91,52 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     assert!(partial.starts_with("HTTP/1.1 206"));
     assert!(partial.ends_with("hot"));
 
+    // 查询参数仅影响目录跳转的 Location。选站和读取文件仍依据已登记域名及路径。
+    let redirect = request("example.com", "/fileupload?preview=1", "")?;
+    assert!(redirect.starts_with("HTTP/1.1 301"));
+    assert!(redirect.contains("\r\nlocation: /fileupload/?preview=1\r\n"));
+    assert!(request("example.com", "/?path=outside.txt", "")?.ends_with("site home"));
+    for path in [
+        "/.unpublished",
+        "/fileupload/link.txt",
+        "/admin/site/syncSeoSite.json",
+    ] {
+        assert!(request("example.com", path, "")?.starts_with("HTTP/1.1 404"));
+    }
+    assert!(
+        request("example.com", &format!("/{}", "a/".repeat(2048)), "")?.starts_with("HTTP/1.1 414")
+    );
+    assert!(request("example.com", "/", "Host: other.example\r\n")?.starts_with("HTTP/1.1 400"));
+
+    // 客户端只发请求头，服务端应立即拒绝并关闭，无需等待正文。
+    for header in ["Content-Length: 1", "Transfer-Encoding: chunked"] {
+        let response = request_raw(format!(
+            "GET / HTTP/1.1\r\nHost: example.com\r\n{header}\r\n\r\n"
+        ))?;
+        assert!(response.starts_with("HTTP/1.1 400"));
+        assert!(response.contains("\r\nconnection: close\r\n"));
+    }
+    assert!(request_raw(
+        "POST / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n".into()
+    )?
+    .starts_with("HTTP/1.1 405"));
+    for header in [
+        "Range: bytes=0-0,2-2\r\n",
+        "Range: bytes=1-3\r\nRange: bytes=0-0\r\n",
+    ] {
+        let response = request("example.com", "/fileupload/photo.png", header)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.ends_with("photo"));
+    }
+
     record["expires_at"] = json!(1);
     update("sync", record.clone())?;
-    assert!(request("www.example.com", "/fileupload/photo.png", "")?.ends_with("网站已到期"));
+    assert!(
+        request("www.example.com", "/fileupload/photo.png?preview=1", "")?.ends_with("网站已到期")
+    );
     record["frozen"] = json!(true);
     update("sync", record.clone())?;
-    assert!(request("example.com", "/", "")?.ends_with("网站已冻结"));
+    assert!(request("example.com", "/?preview=1", "")?.ends_with("网站已冻结"));
 
     // 续期保留人工冻结。换绑后旧别名仍使用同一站点及附件。
     record["expires_at"] = json!(

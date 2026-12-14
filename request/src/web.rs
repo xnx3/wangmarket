@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
 use http_body_util::{BodyExt, Full, StreamBody};
-use hyper::body::{Bytes, Frame, Incoming};
+use hyper::body::{Body as HttpBody, Bytes, Frame, Incoming};
 use hyper::{header, Method, Request, Response, StatusCode};
 use percent_encoding::percent_decode_str;
 use rustix::fs::{openat, Mode, OFlags};
@@ -15,6 +15,9 @@ use tokio_util::io::ReaderStream;
 use crate::sites::{normalize_domain, Sites};
 
 type Body = http_body_util::combinators::UnsyncBoxBody<Bytes, io::Error>;
+
+const MAX_PATH_BYTES: usize = 4096;
+const MAX_RANGE_HEADER_BYTES: usize = 128;
 
 pub struct Web {
     pub root: File,
@@ -31,6 +34,17 @@ impl Web {
     }
 
     async fn serve(&self, request: Request<Incoming>, head: bool) -> Response<Body> {
+        // 公网端只读取文件。带请求体的连接直接关闭，避免等待客户端继续发送数据。
+        if request.headers().contains_key(header::TRANSFER_ENCODING)
+            || !request.body().is_end_stream()
+        {
+            let mut response = message(StatusCode::BAD_REQUEST, "请求不能包含正文", head);
+            response.headers_mut().insert(
+                header::CONNECTION,
+                header::HeaderValue::from_static("close"),
+            );
+            return response;
+        }
         let mut hosts = request.headers().get_all(header::HOST).iter();
         let authority = hosts
             .next()
@@ -69,7 +83,11 @@ impl Web {
                 .insert(header::ALLOW, header::HeaderValue::from_static("GET, HEAD"));
             return response;
         }
+        // 查询参数原样保留给目录跳转，选站和文件读取始终只使用域名和路径。
         let raw_path = request.uri().path();
+        if raw_path.len() > MAX_PATH_BYTES {
+            return message(StatusCode::URI_TOO_LONG, "请求路径过长", head);
+        }
         let Some(path) = relative_path(raw_path) else {
             return message(StatusCode::NOT_FOUND, "文件不存在", head);
         };
@@ -91,10 +109,11 @@ impl Web {
                     Some(query) => format!("{raw_path}/?{query}"),
                     None => format!("{raw_path}/"),
                 };
+                let Ok(location) = header::HeaderValue::from_str(&target) else {
+                    return message(StatusCode::BAD_REQUEST, "请求地址格式不正确", head);
+                };
                 let mut response = message(StatusCode::MOVED_PERMANENTLY, "目录地址已更新", head);
-                response
-                    .headers_mut()
-                    .insert(header::LOCATION, target.parse().expect("有效的请求路径"));
+                response.headers_mut().insert(header::LOCATION, location);
                 response
             }
             _ => message(StatusCode::NOT_FOUND, "文件不存在", head),
@@ -199,15 +218,16 @@ async fn file_response(
     }
     let mut file = tokio::fs::File::from_std(file);
     let mut length = size;
-    // 支持附件断点续传。多个范围请求可正常获得完整文件，避免多段响应的额外资源消耗。
+    // 只解析单个、大小受限的范围。多个范围直接返回完整文件，省去解析和分配。
     if !head
         && (!headers.contains_key(header::IF_RANGE)
             || matches!((modified, date_header(headers, header::IF_RANGE)), (Some(m), Some(date)) if !newer_than(m, date)))
     {
-        if let Some(range) = headers
-            .get(header::RANGE)
-            .and_then(|value| value.to_str().ok())
-        {
+        let mut ranges = headers.get_all(header::RANGE).iter();
+        let range = ranges.next().and_then(|value| value.to_str().ok());
+        if let Some(range) = range.filter(|range| {
+            range.len() <= MAX_RANGE_HEADER_BYTES && !range.contains(',') && ranges.next().is_none()
+        }) {
             match http_range::HttpRange::parse(range, size).as_deref() {
                 Ok([range]) if range.length > 0 => {
                     if file.seek(SeekFrom::Start(range.start)).await.is_err() {
