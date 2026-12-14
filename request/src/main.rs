@@ -51,7 +51,7 @@ fn main() {
             .and_then(|runtime| runtime.block_on(serve())),
         [group, operation] if group == "site" => manage(operation),
         _ => Err(io::Error::other(
-            "用法：wangmarket-seo-public serve | site bind | site sync | site import",
+            "用法：site-request serve | site bind | site sync | site import",
         )),
     };
     if let Err(error) = result {

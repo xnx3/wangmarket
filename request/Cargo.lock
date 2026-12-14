@@ -316,6 +316,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "site-request"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "http-body-util",
+ "http-range",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "mime_guess",
+ "percent-encoding",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -405,26 +425,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "wangmarket-seo-public"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "http-body-util",
- "http-range",
- "httpdate",
- "hyper",
- "hyper-util",
- "mime_guess",
- "percent-encoding",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
-]
 
 [[package]]
 name = "wasi"

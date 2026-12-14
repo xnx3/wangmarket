@@ -31,7 +31,10 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     let address = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let socket = temp.path().join("control.sock");
     let application = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wangmarket-seo-public"));
+        // 交叉编译的测试在 Linux 运行时，使用实际上传的二进制路径。
+        let binary = std::env::var_os("SITE_REQUEST_TEST_BINARY")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_site-request").into());
+        let mut cmd = Command::new(binary);
         cmd.env("WANGMARKET_SEO_LISTEN", address.to_string())
             .env("WANGMARKET_SEO_SOCKET", &socket)
             .env("WANGMARKET_SEO_WEB_ROOT", &root)

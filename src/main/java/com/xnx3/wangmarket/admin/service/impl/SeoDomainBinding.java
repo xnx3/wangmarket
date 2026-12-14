@@ -35,7 +35,7 @@ import net.sf.json.JSONObject;
 public class SeoDomainBinding {
 
 	private static final Logger LOGGER = Logger.getLogger(SeoDomainBinding.class.getName());
-	private static final String EXECUTABLE = "/usr/local/bin/wangmarket-seo-public site ";
+	private static final String EXECUTABLE = "/mnt/wangmarket/site-request site ";
 	private static final String ALIAS_TABLE = "plugin_more_domain";
 
 	private final SqlService sqlService;

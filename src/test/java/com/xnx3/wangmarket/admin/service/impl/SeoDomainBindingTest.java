@@ -29,7 +29,7 @@ public class SeoDomainBindingTest {
 		JSONObject record = SeoDomainBinding.siteRecord(site, "new.example", Arrays.asList(
 				" WWW.Example.COM. ", "www.example.com", "new.example"));
 		BaseVO result = SeoDomainBinding.bind(record, " OLD.example ", (command, step, bytes) -> {
-			assertEquals("/usr/local/bin/wangmarket-seo-public site bind", command);
+			assertEquals("/mnt/wangmarket/site-request site bind", command);
 			JSONObject payload = JSONObject.fromObject(new String(bytes, StandardCharsets.UTF_8));
 			assertEquals("old.example", payload.getString("previous"));
 			JSONObject actual = payload.getJSONObject("site");

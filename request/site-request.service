@@ -1,12 +1,12 @@
 [Unit]
 Description=Wangmarket SEO website access
 After=network.target
-RequiresMountsFor=/mnt/web
+RequiresMountsFor=/mnt/web /mnt/wangmarket
 
 [Service]
 User=wangmarket-seo
 Group=wangmarket-seo
-ExecStart=/usr/local/bin/wangmarket-seo-public serve
+ExecStart=/mnt/wangmarket/site-request serve
 RuntimeDirectory=wangmarket-seo
 RuntimeDirectoryMode=0750
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
