@@ -38,7 +38,7 @@ public class UEditorActionEnter extends ActionEnter {
                 return result(domainError);
             }
         }
-        if ("uploadimage".equals(action)) {
+        if ("uploadimage".equals(action) || "uploadscrawl".equals(action)) {
             // 先由编辑器完成登录、上传权限和文件校验，再处理本次上传的成功回包。
             String response = super.invoke();
             if (site == null) {
@@ -65,6 +65,10 @@ public class UEditorActionEnter extends ActionEnter {
         int requested = 0;
         int succeeded = 0;
         String outcome = "失败";
+        FileUpload editorUpload = ConfigManager.getFileUpload();
+        String localRoot = new File(getConfigRoot()).getPath() + File.separator;
+        String editorDomain = editorUpload.getDomain();
+        String projectName = com.baidu.qikemi.packages.utils.SystemUtil.getProjectName();
         try {
             if (!SessionUtil.isAllowUploadForUEditor()) {
                 return result("不允许上传文件，可能是您允许上传的存储空间已满");
@@ -84,6 +88,14 @@ public class UEditorActionEnter extends ActionEnter {
                 if (sources != null) {
                     for (String source : sources) {
                         JSONObject item = capture.capture(source);
+                        if ("SUCCESS".equals(item.optString("state")) && site != null
+                                && editorUpload.isStorage(LocalStorage.class)) {
+                            String originalUrl = item.optString("url");
+                            String path = imageStoragePath(originalUrl, editorDomain, projectName);
+                            String publicUrl = SeparatedSitePublisher.syncUploadedNewsImage(
+                                    site.getId(), path, originalUrl, localRoot);
+                            item.put("url", publicUrl);
+                        }
                         list.put(item);
                         if ("SUCCESS".equals(item.optString("state"))) {
                             succeeded++;
@@ -120,6 +132,12 @@ public class UEditorActionEnter extends ActionEnter {
 
     /** 按 UEditor 的拼接方式去掉附件域名和项目名，由同步入口校验剩余的站点路径。 */
     static String imageStoragePath(String url, String domain, String projectName) {
+        if (url != null && url.startsWith("/")) {
+            return url.substring(1);
+        }
+        if (url == null || domain == null || projectName == null) {
+            return null;
+        }
         String prefix = domain + projectName;
         return url.startsWith(prefix) ? url.substring(prefix.length()) : null;
     }
