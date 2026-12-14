@@ -21,6 +21,27 @@ import net.sf.json.JSONObject;
 
 public class SeoDomainBindingTest {
 	@Test
+	public void renewalUpdatesTheDeadlineAndKeepsTheManualFreezeUntilUnfreeze() {
+		Site site = new Site();
+		site.setId(42);
+		site.setState(Site.STATE_FREEZE);
+		site.setExpiretime(1800000000);
+		assertTrue(SeoDomainBinding.siteRecord(site, "example.com", Collections.emptyList()).getBoolean("frozen"));
+
+		// 续费只延长有效期，公网记录仍应保留管理员设置的冻结状态和附加域名。
+		site.setExpiretime(1831622400);
+		JSONObject renewed = SeoDomainBinding.siteRecord(site, "example.com", Collections.singletonList("www.example.com"));
+		assertTrue(renewed.getBoolean("frozen"));
+		assertEquals(1831622400, renewed.getInt("expires_at"));
+		assertEquals(Collections.singletonList("www.example.com"), renewed.getJSONArray("aliases"));
+
+		site.setState(Site.STATE_NORMAL);
+		JSONObject unfrozen = SeoDomainBinding.siteRecord(site, "example.com", Collections.singletonList("www.example.com"));
+		assertFalse(unfrozen.getBoolean("frozen"));
+		assertEquals(renewed.getInt("expires_at"), unfrozen.getInt("expires_at"));
+	}
+
+	@Test
 	public void bindSendsNormalizedAliasesAndStateThroughStdin() {
 		Site site = new Site();
 		site.setId(42);
