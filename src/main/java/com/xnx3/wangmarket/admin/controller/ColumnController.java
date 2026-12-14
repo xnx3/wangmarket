@@ -48,6 +48,7 @@ import com.xnx3.wangmarket.admin.service.NewsService;
 import com.xnx3.wangmarket.admin.service.SiteColumnService;
 import com.xnx3.wangmarket.admin.service.SiteService;
 import com.xnx3.wangmarket.admin.service.TemplateService;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
 import com.xnx3.wangmarket.admin.util.SitePageUtil;
@@ -853,16 +854,6 @@ public class ColumnController extends BaseController {
 	@ResponseBody
 	public BaseVO saveColumn(SiteColumn siteColumn,HttpServletRequest request,Model model) throws IOException{
 		Site site = getSite();
-		// 保存纯文本的栏目设置不需要域名，仅在请求带有新图标时检查。
-		if (request instanceof MultipartHttpServletRequest) {
-			MultipartFile icon = ((MultipartHttpServletRequest) request).getFile("iconFile");
-			if (icon != null && !icon.isEmpty()) {
-				String domainError = PublishUtil.getAttachmentUploadError(site);
-				if (domainError != null) {
-					return error(domainError);
-				}
-			}
-		}
 		
 		//标题，名字
 		String name = filter(siteColumn.getName());
@@ -895,21 +886,30 @@ public class ColumnController extends BaseController {
 			}
 		}
 		
+		// 图标可选，纯文本修改无需检查域名。上传和公网同步都成功后才更新栏目。
+		String oldIconName = null;
+		MultipartFile icon = request instanceof MultipartHttpServletRequest
+				? ((MultipartHttpServletRequest) request).getFile("iconFile") : null;
+		if (icon != null && !icon.isEmpty()) {
+			String domainError = PublishUtil.getAttachmentUploadError(site);
+			if (domainError != null) {
+				return error(domainError);
+			}
+			UploadFileVO upload = AttachmentUtil.uploadImageByMultipartFile(
+					"site/"+site.getId()+"/column_icon/", icon, G.SITECOLUMN_ICON_MAXWIDTH);
+			String image = SeparatedSitePublisher.syncUploadedImage(site.getId(), upload);
+			if (upload.getResult() != BaseVO.SUCCESS) {
+				return error(upload.getInfo());
+			}
+			oldIconName = sc.getIcon();
+			sc.setIcon(image);
+		}
 		sc.setName(name);
 //		sc.setRank(siteColumn.getRank());	排序更改是有单独的方法进行的，不再这里。这里更改不了排序
 		sc.setUrl(filter(siteColumn.getUrl()));
 		sc.setUsed(siteColumn.getUsed());
 		sc.setType(siteColumn.getType());
 		
-		//旧的栏目导航图名字,如果有值，那么便是上传了新图片了，要删除这个旧的
-		String oldIconName = null;
-		
-		//上传图标，并进行压缩处理
-		UploadFileVO upload= AttachmentUtil.uploadImage("site/"+site.getId()+"/column_icon/", request, "iconFile", G.SITECOLUMN_ICON_MAXWIDTH);
-		if(upload.getResult() == BaseVO.SUCCESS){
-			oldIconName = sc.getIcon();
-			sc.setIcon(upload.getFileName());
-		}
 		sqlService.save(sc);
 		if(sc.getId() > 0){
 			//删除之前传的那个icon文件
