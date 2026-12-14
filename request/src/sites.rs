@@ -5,7 +5,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-use rustix::fs::{flock, renameat_with, FlockOperation, RenameFlags, CWD};
+use rustix::fs::{flock, open, FlockOperation, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -182,7 +182,8 @@ impl Sites {
             if legacy_draft {
                 restore_mode = Some(fs::metadata(&source)?.permissions());
             }
-            renameat_with(CWD, &source, CWD, &target, RenameFlags::NOREPLACE)?;
+            // 源与目标同时持有发布锁。站点目录由绑定流程创建，发布端只向已存在的目录写入。
+            fs::rename(&source, &target)?;
         } else if !has_target {
             if original.is_some() {
                 return Err(invalid("原域名目录不存在"));
@@ -197,9 +198,7 @@ impl Sites {
         })();
         if let Err(error) = result {
             let rollback = if has_source {
-                let moved = renameat_with(CWD, &target, CWD, &source, RenameFlags::NOREPLACE)
-                    .map_err(io::Error::from);
-                moved.and_then(|()| match restore_mode {
+                fs::rename(&target, &source).and_then(|()| match restore_mode {
                     Some(mode) => fs::set_permissions(&source, mode),
                     None => Ok(()),
                 })
@@ -219,13 +218,25 @@ impl Sites {
     }
 
     fn lock_directory(&self, name: &str) -> io::Result<File> {
-        let lock = OpenOptions::new()
+        let path = self.root.join(format!(".{name}.publish.lock"));
+        let lock = match OpenOptions::new()
             .read(true)
-            .create(true)
             .write(true)
-            .truncate(false)
+            .create_new(true)
             .mode(0o664)
-            .open(self.root.join(format!(".{name}.publish.lock")))?;
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => File::from(open(
+                path,
+                OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )?),
+            Err(error) => return Err(error),
+        };
+        if !lock.metadata()?.is_file() {
+            return Err(invalid("站点发布锁不是普通文件"));
+        }
         // 后台发布命令最多等待 60 秒。绑定遇到正在发布的目录时由后台提示重试。
         flock(&lock, FlockOperation::NonBlockingLockExclusive)
             .map_err(|error| io::Error::other(format!("站点目录正在发布或无法加锁：{error}")))?;

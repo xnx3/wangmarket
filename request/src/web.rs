@@ -8,7 +8,7 @@ use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::{Bytes, Frame, Incoming};
 use hyper::{header, Method, Request, Response, StatusCode};
 use percent_encoding::percent_decode_str;
-use rustix::fs::{openat2, Mode, OFlags, ResolveFlags};
+use rustix::fs::{openat, Mode, OFlags};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio_util::io::ReaderStream;
 
@@ -132,21 +132,20 @@ enum Asset {
 }
 
 fn open_asset(root: &File, domain: &str, path: &str, trailing_slash: bool) -> io::Result<Asset> {
-    // 内核在打开文件时约束完整路径，避免并发改名或替换符号链接造成的目录越界。
-    let flags = OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::RDONLY;
-    let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
-    let relative = if path.is_empty() {
-        domain.to_owned()
-    } else {
-        format!("{domain}/{path}")
-    };
-    let mut file = File::from(openat2(
-        root,
-        relative.as_str(),
-        flags,
-        Mode::empty(),
-        resolve,
-    )?);
+    // CentOS 7 支持 openat。逐级使用已打开的目录和 NOFOLLOW，路径校验与打开由内核同时完成。
+    let flags =
+        OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::RDONLY | OFlags::NOFOLLOW;
+    let directory_flags = flags | OFlags::DIRECTORY;
+    let mut file = File::from(openat(root, domain, directory_flags, Mode::empty())?);
+    let mut parts = path.split('/').filter(|part| !part.is_empty()).peekable();
+    while let Some(part) = parts.next() {
+        let flags = if parts.peek().is_some() {
+            directory_flags
+        } else {
+            flags
+        };
+        file = File::from(openat(&file, part, flags, Mode::empty())?);
+    }
     let mut metadata = file.metadata()?;
     let mut name = path.to_owned();
     if metadata.is_dir() {
@@ -154,13 +153,7 @@ fn open_asset(root: &File, domain: &str, path: &str, trailing_slash: bool) -> io
             return Ok(Asset::Redirect);
         }
         name = "index.html".to_owned();
-        file = File::from(openat2(
-            &file,
-            name.as_str(),
-            flags,
-            Mode::empty(),
-            resolve,
-        )?);
+        file = File::from(openat(&file, name.as_str(), flags, Mode::empty())?);
         metadata = file.metadata()?;
     } else if trailing_slash {
         return Err(io::ErrorKind::NotFound.into());
