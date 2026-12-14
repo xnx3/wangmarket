@@ -363,7 +363,7 @@ public final class SeparatedSitePublisher {
 			return null;
 		}
 		try {
-			String publicUrl = syncUploadedImage(siteId, upload.getPath(), null);
+			String publicUrl = syncUploadedAttachment(siteId, upload.getPath(), null, AttachmentType.IMAGE);
 			if (publicUrl == null) {
 				return upload.getFileName();
 			}
@@ -384,12 +384,36 @@ public final class SeparatedSitePublisher {
 	/** UEditor 使用自己的本地上传根目录；传入 null 时沿用附件存储组件的根目录。 */
 	public static String syncUploadedNewsImage(int siteId, String storagePath, String originalUrl, String localRoot)
 			throws IOException {
-		String url = syncUploadedImage(siteId, storagePath, localRoot);
+		return syncUploadedNewsAttachment(siteId, storagePath, originalUrl, localRoot, AttachmentType.IMAGE);
+	}
+
+	/** 普通附件和视频只允许同步编辑器对应的保存目录，其他图片入口始终校验图片内容。 */
+	public enum AttachmentType {
+		IMAGE, FILE, VIDEO;
+
+		boolean acceptsPath(String path) {
+			if (this == FILE) {
+				return path.startsWith("news/file/");
+			}
+			if (this == VIDEO) {
+				return path.startsWith("news/video/");
+			}
+			// images 下只有二维码使用固定文件名。
+			return path.startsWith("news/") || path.startsWith("templateimage/") || path.startsWith("carousel/")
+					|| path.startsWith("column_icon/") || path.equals("images/qr.jpg");
+		}
+	}
+
+	/** 编辑器已按对应动作校验文件后缀和大小。仅 SEO 本地上传成功同步后替换访问地址。 */
+	public static String syncUploadedNewsAttachment(int siteId, String storagePath, String originalUrl,
+			String localRoot, AttachmentType type) throws IOException {
+		String url = syncUploadedAttachment(siteId, storagePath, localRoot, type);
 		return url == null ? originalUrl : url;
 	}
 
 	/** 以数据库中的当前发布方式及域名为准。无需同步时返回 null，由调用方沿用原存储结果。 */
-	private static String syncUploadedImage(int siteId, String storagePath, String localRoot) throws IOException {
+	private static String syncUploadedAttachment(int siteId, String storagePath, String localRoot, AttachmentType type)
+			throws IOException {
 		if (siteId <= 0 || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
 			return null;
 		}
@@ -405,56 +429,59 @@ public final class SeparatedSitePublisher {
 				throw new IOException("读取站点发布配置失败", e);
 			}
 			if (site == null) {
-				throw new IOException("站点不存在，无法同步公网图片");
+				throw new IOException("站点不存在，无法同步公网附件");
 			}
 			if (PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
 				return null;
 			}
 			String sourceRoot = localRoot == null ? ((LocalStorage) storage).getLocalFilePath() : localRoot;
-			return syncUploadedImage(site, sourceRoot, storagePath, SeparatedSitePublisher::uploadAttachment);
+			return syncUploadedAttachment(site, sourceRoot, storagePath, type, SeparatedSitePublisher::uploadAttachment);
 		}
 	}
 
-	static String syncUploadedImage(Site site, String localRoot, String storagePath, AttachmentUpload upload)
-			throws IOException {
+	static String syncUploadedAttachment(Site site, String localRoot, String storagePath, AttachmentType type,
+			AttachmentUpload upload) throws IOException {
 		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
 		if (domain == null || domain.isEmpty()) {
-			throw new IOException("上传公网图片前，请先为站点绑定有效域名");
+			throw new IOException("上传公网附件前，请先为站点绑定有效域名");
 		}
 		String sitePrefix = "site/" + site.getId() + "/";
-		// 仅同步本站图片上传入口实际写入的目录。images 下只有二维码使用固定文件名。
-		if (storagePath == null || !(storagePath.startsWith(sitePrefix + "news/")
-				|| storagePath.startsWith(sitePrefix + "templateimage/")
-				|| storagePath.startsWith(sitePrefix + "carousel/")
-				|| storagePath.startsWith(sitePrefix + "column_icon/")
-				|| storagePath.equals(sitePrefix + "images/qr.jpg"))) {
-			throw new IOException("上传结果不在当前站点的图片目录内");
+		if (storagePath == null || !storagePath.startsWith(sitePrefix)) {
+			throw new IOException("上传结果不在当前站点目录内");
+		}
+		String path = storagePath.substring(sitePrefix.length());
+		if (!type.acceptsPath(path)) {
+			throw new IOException("上传结果不在当前站点对应的附件目录内");
 		}
 		SitePageUtil.checkLocalPath(localRoot, storagePath);
 		Path source = Paths.get(localRoot).resolve(storagePath);
 		if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("本地上传结果不是可读取的普通文件");
 		}
-		checkImage(source);
-		String relativePath = "fileupload/" + storagePath.substring(sitePrefix.length());
+		// 普通附件选择器也允许上传图片，沿用图片入口的格式校验。
+		checkImage(source, type == AttachmentType.IMAGE);
+		String relativePath = "fileupload/" + path;
 		try {
 			upload.put(source, WEB_ROOT + domain, relativePath);
 		} catch (IOException | JSchException | SftpException e) {
-			LOGGER.log(Level.WARNING, "站点 " + site.getId() + " 公网图片同步失败：" + relativePath, e);
+			LOGGER.log(Level.WARNING, "站点 " + site.getId() + " 公网附件同步失败：" + relativePath, e);
 			String reason = e.getMessage();
-			throw new IOException("公网图片上传失败：" + (reason == null ? e.getClass().getSimpleName() : reason), e);
+			throw new IOException("公网附件上传失败：" + (reason == null ? e.getClass().getSimpleName() : reason), e);
 		}
 		// 目前分离发布按 HTTP 提供访问，路径编码用于兼容合法的非 ASCII 文件名。
 		return UriComponentsBuilder.fromHttpUrl("http://" + domain).path("/" + relativePath).build().encode().toUriString();
 	}
 
 	/** 公网同步只接收和编辑器一致的图片类型，并用文件内容检查实际格式。 */
-	private static void checkImage(Path source) throws IOException {
+	private static void checkImage(Path source, boolean imageRequired) throws IOException {
 		String name = source.getFileName().toString();
 		String error = "公网图片只支持内容与后缀一致的 PNG、JPEG、GIF 和 BMP 文件";
 		int extension = name.lastIndexOf('.');
 		if (extension <= 0 || !name.substring(extension + 1).matches("(?i)png|jpe?g|gif|bmp")) {
-			throw new IOException(error);
+			if (imageRequired) {
+				throw new IOException(error);
+			}
+			return;
 		}
 		String suffix = name.substring(extension + 1);
 		try (ImageInputStream input = ImageIO.createImageInputStream(source.toFile())) {
@@ -518,7 +545,7 @@ public final class SeparatedSitePublisher {
 					channel.put(input, temporary);
 				}
 				if (channel.stat(temporary).getSize() != size) {
-					throw new IOException("公网图片大小与本地不符");
+					throw new IOException("公网附件大小与本地不符");
 				}
 				channel.rename(temporary, siteRoot + "/" + relativePath);
 			} catch (IOException | SftpException e) {
