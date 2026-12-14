@@ -39,6 +39,7 @@ import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
 import com.xnx3.j2ee.util.AttachmentUtil;
 import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.j2ee.vo.BaseVO;
+import com.xnx3.j2ee.vo.UploadFileVO;
 import com.xnx3.wangmarket.admin.cache.generateSite.GenerateHtmlInterface;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
@@ -353,9 +354,29 @@ public final class SeparatedSitePublisher {
 	}
 
 	/**
-	 * 本地上传成功后同步本站的新文章图片。调用方传入已授权的站点编号和上传结果，
-	 * 以数据库中的当前绑定域名和发布方式为准，其他存储方式返回上传组件原有的地址。
+	 * 统一处理 AttachmentUtil 的站点图片上传结果，失败时由调用方按原有接口格式提示。
+	 * 表单使用 upload.url，旧版栏目和轮播等字段使用返回值（原文件名或已同步的公网地址）。
+	 * 保留原文件名和本地路径，避免影响日志和上传组件的其他调用方。
 	 */
+	public static String syncUploadedImage(int siteId, UploadFileVO upload) {
+		if (upload.getResult() != UploadFileVO.SUCCESS) {
+			return null;
+		}
+		try {
+			String publicUrl = syncUploadedImage(siteId, upload.getPath(), null);
+			if (publicUrl == null) {
+				return upload.getFileName();
+			}
+			upload.setUrl(publicUrl);
+			return publicUrl;
+		} catch (IOException e) {
+			upload.setBaseVO(UploadFileVO.FAILURE, e.getMessage());
+			upload.setUrl(null);
+			return null;
+		}
+	}
+
+	/** 保留原有文章图片接口，供已有调用方使用。 */
 	public static String syncUploadedNewsImage(int siteId, String storagePath, String originalUrl) throws IOException {
 		return syncUploadedNewsImage(siteId, storagePath, originalUrl, null);
 	}
@@ -363,12 +384,18 @@ public final class SeparatedSitePublisher {
 	/** UEditor 使用自己的本地上传根目录；传入 null 时沿用附件存储组件的根目录。 */
 	public static String syncUploadedNewsImage(int siteId, String storagePath, String originalUrl, String localRoot)
 			throws IOException {
+		String url = syncUploadedImage(siteId, storagePath, localRoot);
+		return url == null ? originalUrl : url;
+	}
+
+	/** 以数据库中的当前发布方式及域名为准。无需同步时返回 null，由调用方沿用原存储结果。 */
+	private static String syncUploadedImage(int siteId, String storagePath, String localRoot) throws IOException {
 		if (siteId <= 0 || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
-			return originalUrl;
+			return null;
 		}
 		StorageInterface storage = AttachmentUtil.getStorageMode();
 		if (!(storage instanceof LocalStorage)) {
-			return originalUrl;
+			return null;
 		}
 		synchronized (siteLock(siteId)) {
 			Site site;
@@ -381,29 +408,34 @@ public final class SeparatedSitePublisher {
 				throw new IOException("站点不存在，无法同步公网图片");
 			}
 			if (PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
-				return originalUrl;
+				return null;
 			}
 			String sourceRoot = localRoot == null ? ((LocalStorage) storage).getLocalFilePath() : localRoot;
-			return syncUploadedNewsImage(site, sourceRoot, storagePath, SeparatedSitePublisher::uploadAttachment);
+			return syncUploadedImage(site, sourceRoot, storagePath, SeparatedSitePublisher::uploadAttachment);
 		}
 	}
 
-	static String syncUploadedNewsImage(Site site, String localRoot, String storagePath, AttachmentUpload upload)
+	static String syncUploadedImage(Site site, String localRoot, String storagePath, AttachmentUpload upload)
 			throws IOException {
 		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
 		if (domain == null || domain.isEmpty()) {
 			throw new IOException("上传公网图片前，请先为站点绑定有效域名");
 		}
 		String sitePrefix = "site/" + site.getId() + "/";
-		if (storagePath == null || !storagePath.startsWith(sitePrefix + "news/")) {
-			throw new IOException("上传结果不在当前站点的文章附件目录内");
+		// 仅同步本站图片上传入口实际写入的目录。images 下只有二维码使用固定文件名。
+		if (storagePath == null || !(storagePath.startsWith(sitePrefix + "news/")
+				|| storagePath.startsWith(sitePrefix + "templateimage/")
+				|| storagePath.startsWith(sitePrefix + "carousel/")
+				|| storagePath.startsWith(sitePrefix + "column_icon/")
+				|| storagePath.equals(sitePrefix + "images/qr.jpg"))) {
+			throw new IOException("上传结果不在当前站点的图片目录内");
 		}
 		SitePageUtil.checkLocalPath(localRoot, storagePath);
 		Path source = Paths.get(localRoot).resolve(storagePath);
 		if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("本地上传结果不是可读取的普通文件");
 		}
-		checkNewsImage(source);
+		checkImage(source);
 		String relativePath = "fileupload/" + storagePath.substring(sitePrefix.length());
 		try {
 			upload.put(source, WEB_ROOT + domain, relativePath);
@@ -417,7 +449,7 @@ public final class SeparatedSitePublisher {
 	}
 
 	/** 公网同步只接收和编辑器一致的图片类型，并用文件内容检查实际格式。 */
-	private static void checkNewsImage(Path source) throws IOException {
+	private static void checkImage(Path source) throws IOException {
 		String name = source.getFileName().toString();
 		String error = "公网图片只支持内容与后缀一致的 PNG、JPEG、GIF 和 BMP 文件";
 		int extension = name.lastIndexOf('.');

@@ -24,6 +24,7 @@ import org.junit.rules.TemporaryFolder;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.SftpException;
 import com.xnx3.j2ee.vo.BaseVO;
+import com.xnx3.j2ee.vo.UploadFileVO;
 import com.xnx3.wangmarket.admin.cache.generateSite.GenerateHtmlInterface;
 import com.xnx3.wangmarket.admin.entity.Site;
 
@@ -191,7 +192,7 @@ public class SeparatedSitePublisherTest {
 	public void syncsNewImagesUnderTheBoundDomainAndKeepsTheLocalFile() throws Exception {
 		String path = "site/14/news/20261212/插图.png";
 		Path source = writeNewsImage(path);
-		String url = SeparatedSitePublisher.syncUploadedNewsImage(attachmentSite(), localRoot(), path,
+		String url = SeparatedSitePublisher.syncUploadedImage(attachmentSite(), localRoot(), path,
 				(file, siteRoot, relativePath) -> {
 					assertEquals(source, file);
 					assertEquals("/mnt/web/example.com", siteRoot);
@@ -202,10 +203,41 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
-	public void refusesUploadsOutsideTheCurrentSitesNewsDirectory() {
+	public void publishesEachSiteImageInItsOwnDirectory() throws IOException {
+		for (String name : new String[] {"templateimage/logo.png", "carousel/banner.png",
+				"column_icon/icon.png", "images/qr.jpg"}) {
+			String path = "site/14/" + name;
+			Path source = writeNewsImage(path);
+			String url = SeparatedSitePublisher.syncUploadedImage(attachmentSite(), localRoot(), path,
+					(file, root, target) -> {
+						assertEquals(source, file);
+						assertEquals("/mnt/web/example.com", root);
+						assertEquals("fileupload/" + name, target);
+					});
+			assertEquals("http://example.com/fileupload/" + name, url);
+		}
+	}
+
+	@Test
+	public void preservesFailedUploadsAndOriginalStorageResults() {
+		UploadFileVO failed = new UploadFileVO();
+		failed.setBaseVO(UploadFileVO.FAILURE, "上传失败");
+		assertEquals(null, SeparatedSitePublisher.syncUploadedImage(14, failed));
+		assertEquals("上传失败", failed.getInfo());
+		UploadFileVO stored = new UploadFileVO("logo.png", "site/14/templateimage/logo.png", "http://office.test/logo.png");
+		assertEquals("logo.png", SeparatedSitePublisher.syncUploadedImage(14, stored));
+		assertEquals("http://office.test/logo.png", stored.getUrl());
+	}
+
+	@Test
+	public void refusesUploadsOutsideTheCurrentSitesImageDirectories() throws IOException {
+		// 放入真实图片，确保拒绝原因是目录归属而非文件不存在。
+		writeNewsImage("site/14/images/private.png");
+		writeNewsImage("site/14/templateimage-other/logo.png");
+		writeNewsImage("site/140/news/picture.png");
 		for (String path : new String[] {"site/140/news/picture.png", "site/14/news/../private.png",
-				"site/14/templateimage/logo.png", "site/14/news/nonexistent.png"}) {
-			assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedNewsImage(
+				"site/14/images/private.png", "site/14/templateimage-other/logo.png", "site/14/news/nonexistent.png"}) {
+			assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedImage(
 					attachmentSite(), localRoot(), path, (file, root, target) -> {
 						throw new AssertionError("文件归属或文件状态无效时不应连接公网机");
 					}));
@@ -218,10 +250,10 @@ public class SeparatedSitePublisherTest {
 		Path source = workspace.getRoot().toPath().resolve(nonImage);
 		Files.createDirectories(source.getParent());
 		Files.write(source, "正文".getBytes(StandardCharsets.UTF_8));
-		String wrongFormat = "site/14/news/picture.jpg";
+		String wrongFormat = "site/14/news/picture.jpeg";
 		writeNewsImage(wrongFormat);
 		for (String path : new String[] {nonImage, wrongFormat}) {
-			IOException e = assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedNewsImage(
+			IOException e = assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedImage(
 					attachmentSite(), localRoot(), path, (file, root, target) -> {
 						throw new AssertionError("文件格式不符时不应上传");
 					}));
@@ -233,7 +265,7 @@ public class SeparatedSitePublisherTest {
 	public void reportsRemoteFailureAndPreservesTheLocalImage() throws IOException {
 		String path = "site/14/news/picture.png";
 		Path source = writeNewsImage(path);
-		IOException e = assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedNewsImage(
+		IOException e = assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedImage(
 				attachmentSite(), localRoot(), path, (file, root, target) -> {
 					throw new SftpException(ChannelSftp.SSH_FX_PERMISSION_DENIED, "Permission denied");
 				}));
@@ -244,7 +276,8 @@ public class SeparatedSitePublisherTest {
 	private Path writeNewsImage(String path) throws IOException {
 		Path file = workspace.getRoot().toPath().resolve(path);
 		Files.createDirectories(file.getParent());
-		assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", file.toFile()));
+		String format = path.endsWith(".jpg") ? "jpg" : "png";
+		assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), format, file.toFile()));
 		return file;
 	}
 
