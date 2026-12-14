@@ -117,7 +117,11 @@ var ueditorText = document.getElementById('myEditor').innerHTML;
 var ue = UE.getEditor('myEditor',{
 	autoHeightEnabled: true,
 	autoFloatEnabled: true,
-	initialFrameHeight:460  
+	initialFrameHeight:460,
+	// 第三方 UEditor 默认工具栏包含涂鸦，项目已移除对应上传入口，因此不显示该按钮。
+	toolbars: UEDITOR_CONFIG.toolbars.map(function(toolbar){
+		return toolbar.filter(function(command){ return command !== 'scrawl'; });
+	})
 });
 //对编辑器的操作最好在编辑器ready之后再做
 ue.ready(function() {
