@@ -225,8 +225,23 @@ public class SeparatedSitePublisherTest {
 		assertEquals(null, SeparatedSitePublisher.syncUploadedImage(14, failed));
 		assertEquals("上传失败", failed.getInfo());
 		UploadFileVO stored = new UploadFileVO("logo.png", "site/14/templateimage/logo.png", "http://office.test/logo.png");
-		assertEquals("logo.png", SeparatedSitePublisher.syncUploadedImage(14, stored));
+		// 无站点编号时直接沿用上传结果，使这个用例独立于运行测试的部署配置。
+		assertEquals("logo.png", SeparatedSitePublisher.syncUploadedImage(0, stored));
 		assertEquals("http://office.test/logo.png", stored.getUrl());
+	}
+
+	@Test
+	public void refusesToSyncAnImageIfTheDomainWasUnboundAfterUpload() throws IOException {
+		String path = "site/14/templateimage/logo.png";
+		Path source = writeNewsImage(path);
+		Site site = attachmentSite();
+		site.setBindDomain("");
+		IOException error = assertThrows(IOException.class, () -> SeparatedSitePublisher.syncUploadedImage(
+				site, localRoot(), path, (file, root, target) -> {
+					throw new AssertionError("域名已解绑时不能向公网机上传图片");
+				}));
+		assertTrue(error.getMessage().contains("绑定有效域名"));
+		assertTrue(Files.isRegularFile(source));
 	}
 
 	@Test
