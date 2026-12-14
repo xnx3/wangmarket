@@ -49,6 +49,7 @@ import com.xnx3.wangmarket.admin.entity.SiteData;
 import com.xnx3.wangmarket.admin.service.NewsService;
 import com.xnx3.wangmarket.admin.service.SiteColumnService;
 import com.xnx3.wangmarket.admin.service.SiteService;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.system.PublishUtil;
@@ -545,8 +546,15 @@ public class SiteController extends BaseController {
 			BufferedImage tag = ImageUtil.formatConversion(bufferedImage);
 			BufferedImage tag1 = ImageUtil.proportionZoom(tag, 400);
 			
-			//上传
-			AttachmentUtil.put("site/"+site.getId()+"/images/qr.jpg", ImageUtil.bufferedImageToInputStream(tag1, "jpg"));
+			// 二维码使用固定文件名，写入和公网覆盖均成功后再通知页面刷新。
+			UploadFileVO upload = AttachmentUtil.put("site/"+site.getId()+"/images/qr.jpg",
+					ImageUtil.bufferedImageToInputStream(tag1, "jpg"));
+			SeparatedSitePublisher.syncUploadedImage(site.getId(), upload);
+			if (upload.getResult() != UploadFileVO.SUCCESS) {
+				responseJson(response, BaseVO.FAILURE, upload.getInfo());
+				return;
+			}
+			json.put("url", upload.getUrl());
 			
 			ActionLogUtil.insert(request, "通用电脑模式，更改底部的二维码，提交保存");
 			
@@ -589,11 +597,13 @@ public class SiteController extends BaseController {
 		}
 		
 		UploadFileVO uploadFileVO = AttachmentUtil.uploadImage("site/"+site.getId()+"/news/", request, "titlePicFile", G.NEWS_TITLEPIC_MAXWIDTH);
+		// 首页支持完整图片地址，公网同步失败时保留原来的题图。
+		String image = SeparatedSitePublisher.syncUploadedImage(site.getId(), uploadFileVO);
 		String oldTitlePic = "";	//旧的栏目导航图名字
 		if(uploadFileVO.getResult() == UploadFileVO.SUCCESS){
 			oldTitlePic = (news.getTitlepic()==null||news.getTitlepic().length()==0)? "":news.getTitlepic();
 			
-			news.setTitlepic(uploadFileVO.getFileName());
+			news.setTitlepic(image);
 			sqlService.save(news);
 			
 			//如果有旧图，删除掉旧的图片
@@ -609,6 +619,7 @@ public class SiteController extends BaseController {
 			ActionLogUtil.insertUpdateDatabase(request, "通用电脑模式，关于我们图片更改成功");
 			
 			json.put("result", "1");
+			json.put("url", uploadFileVO.getUrl());
 		}else{
 			json.put("result", "0");
 			json.put("info", uploadFileVO.getInfo());
