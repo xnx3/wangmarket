@@ -1,6 +1,7 @@
 package com.xnx3.wangmarket.admin.service.impl;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -226,11 +227,11 @@ public final class SeparatedSitePublisher {
 	}
 
 	/** 供域名绑定执行一次远程配置，操作完成后释放 SSH 会话。 */
-	static void runRemoteCommand(String command, String step) throws IOException, JSchException, InterruptedException {
+	static void runRemoteCommand(String command, String step, byte[] input) throws IOException, JSchException, InterruptedException {
 		Session session = newSession();
 		try {
 			session.connect(CONNECT_TIMEOUT);
-			run(session, command, step);
+			run(session, command, step, input);
 		} finally {
 			session.disconnect();
 		}
@@ -551,9 +552,14 @@ public final class SeparatedSitePublisher {
 	/** SSH 命令只有退出状态为 0 才算成功，包括解包和复制中的任一步失败。 */
 	private static void run(Session session, String command, String step)
 			throws JSchException, IOException, InterruptedException {
+		run(session, command, step, null);
+	}
+
+	private static void run(Session session, String command, String step, byte[] input)
+			throws JSchException, IOException, InterruptedException {
 		ChannelExec channel = (ChannelExec) session.openChannel("exec");
 		try {
-			// 保留有限的错误输出，便于区分配置语法、权限和 Nginx 重载失败。
+			// 保留有限的错误输出，供后台区分发布、域名冲突及发布机权限错误。
 			ByteArrayOutputStream error = new ByteArrayOutputStream() {
 				@Override
 				public synchronized void write(byte[] bytes, int offset, int length) {
@@ -562,6 +568,9 @@ public final class SeparatedSitePublisher {
 			};
 			channel.setErrStream(error);
 			channel.setCommand(command);
+			if (input != null) {
+				channel.setInputStream(new ByteArrayInputStream(input));
+			}
 			channel.connect(CONNECT_TIMEOUT);
 			long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(COMMAND_TIMEOUT);
 			while (!channel.isClosed()) {

@@ -1,163 +1,179 @@
 package com.xnx3.wangmarket.admin.service.impl;
 
 import java.io.IOException;
+import java.net.IDN;
+import java.nio.charset.StandardCharsets;
+import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import javax.annotation.Resource;
+
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
 import org.springframework.web.util.HtmlUtils;
 
 import com.jcraft.jsch.JSchException;
+import com.xnx3.j2ee.service.SqlService;
 import com.xnx3.j2ee.vo.BaseVO;
+import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
+import com.xnx3.wangmarket.system.PublishUtil;
 
-/** SEO 发布机的域名绑定和换绑，沿用原项目的站点目录与 Nginx 安装位置。 */
-final class SeoDomainBinding {
+import net.sf.json.JSONArray;
+import net.sf.json.JSONObject;
+
+/** SEO 公网访问记录。后台数据库提供域名和有效期，发布机负责目录改名及原子更新。 */
+@Service
+public class SeoDomainBinding {
 
 	private static final Logger LOGGER = Logger.getLogger(SeoDomainBinding.class.getName());
-	private static final String VHOSTS = "/mnt/nginx/conf/vhosts/";
-	private static final String NGINX = "/mnt/nginx/sbin/nginx";
+	private static final String EXECUTABLE = "/usr/local/bin/wangmarket-seo-public site ";
+	private static final String ALIAS_TABLE = "plugin_more_domain";
 
-	private SeoDomainBinding() { }
+	@Resource
+	private SqlService sqlService;
+	@Resource
+	private JdbcTemplate jdbcTemplate;
 
-	static BaseVO bind(Integer siteId, String oldDomain, String domain) {
-		return bind(siteId, oldDomain, domain, SeparatedSitePublisher::runRemoteCommand);
+	/** 首次绑定和换绑都由 Rust 同时处理目录与访问记录，成功后后台再保存新主域名。 */
+	BaseVO bind(Site site, String oldDomain, String domain) {
+		try {
+			JSONObject record = siteRecord(site, domain, aliases(site.getId()));
+			return bind(record, oldDomain, SeparatedSitePublisher::runRemoteCommand);
+		} catch (RuntimeException e) {
+			LOGGER.log(Level.WARNING, "读取 SEO 域名绑定信息失败，站点 " + site.getId(), e);
+			return BaseVO.failure("读取 SEO 域名绑定信息失败，请查看后台日志");
+		}
 	}
 
-	static BaseVO bind(Integer siteId, String oldDomain, String domain, RemoteCommand remote) {
-		String normalized = DomainUtil.normalizeBindDomain(domain);
+	static BaseVO bind(JSONObject record, String oldDomain, RemoteCommand remote) {
+		String domain = record.getString("domain");
 		String previous = DomainUtil.normalizeBindDomain(oldDomain);
-		if (normalized == null || normalized.isEmpty()) {
-			return BaseVO.failure("请填写有效的绑定域名");
+		if (record.getInt("id") <= 0 || domain.isEmpty() || domain.matches("[0-9]+") || previous == null) {
+			return BaseVO.failure("请先保存站点，并填写有效的非纯数字绑定域名");
 		}
-		if (previous == null) {
-			return BaseVO.failure("原绑定域名格式不正确，请管理员检查");
-		}
-		if (normalized.equals(previous)) {
+		JSONObject payload = new JSONObject();
+		payload.put("site", record);
+		payload.put("previous", previous.isEmpty() ? null : previous);
+		return send("bind", payload.toString(), "配置 SEO 发布机域名 " + domain, remote);
+	}
+
+	/** 从数据库重读完整记录。冻结、续期和域名变更共用站点锁，避免较早通知覆盖新状态。 */
+	public BaseVO sync(int siteId) {
+		if (siteId <= 0) {
 			return BaseVO.success();
 		}
-		// 编号目录和域名目录使用同一个父目录，纯数字名称留给站点编号。
-		if (normalized.matches("[0-9]+")) {
-			return BaseVO.failure("SEO 站点的绑定域名不能只包含数字");
+		synchronized (SeparatedSitePublisher.siteLock(siteId)) {
+			try {
+				Site site = sqlService.findById(Site.class, siteId);
+				if (site == null || PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
+					return BaseVO.success();
+				}
+				String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
+				if (domain == null || domain.isEmpty()) {
+					return BaseVO.success();
+				}
+				JSONObject record = siteRecord(site, domain, aliases(siteId));
+				return send("sync", record.toString(), "同步 SEO 站点 " + siteId, SeparatedSitePublisher::runRemoteCommand);
+			} catch (RuntimeException e) {
+				LOGGER.log(Level.WARNING, "读取 SEO 公网状态失败，站点 " + siteId, e);
+				return BaseVO.failure("读取 SEO 公网状态失败，请查看后台日志");
+			}
 		}
+	}
+
+	/** 用于导入已有站点。先从后台取完整状态，再在新访问服务启用公网端口前导入。 */
+	public String exportSites() {
+		Map<Integer, List<String>> allAliases = new HashMap<>();
+		if (hasAliasTable()) {
+			jdbcTemplate.query("SELECT siteid, domain FROM " + ALIAS_TABLE, row -> {
+				allAliases.computeIfAbsent(row.getInt("siteid"), key -> new ArrayList<>()).add(row.getString("domain"));
+			});
+		}
+		JSONArray output = new JSONArray();
+		for (Site site : sqlService.findAll(Site.class)) {
+			String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
+			if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO && domain != null && !domain.isEmpty()) {
+				output.add(siteRecord(site, domain, allAliases.getOrDefault(site.getId(), Collections.emptyList())));
+			}
+		}
+		return output.toString();
+	}
+
+	BaseVO validateAdditionalDomain(String domain, int siteId) {
+		if (hasAliasTable() && !jdbcTemplate.queryForList("SELECT siteid FROM " + ALIAS_TABLE
+				+ " WHERE LOWER(TRIM(domain)) IN (?, ?) AND siteid <> ?", Integer.class, domain, domain + ".", siteId).isEmpty()) {
+			return BaseVO.failure("此域名已经被其他站点作为附加域名绑定");
+		}
+		return BaseVO.success();
+	}
+
+	private List<String> aliases(int siteId) {
+		return hasAliasTable() ? jdbcTemplate.queryForList("SELECT domain FROM " + ALIAS_TABLE + " WHERE siteid = ?",
+				String.class, siteId) : Collections.emptyList();
+	}
+
+	private boolean hasAliasTable() {
+		// 多域名插件是可选的。使用 JDBC 元数据兼容后台已有的 SQLite 和 MySQL。
+		return Boolean.TRUE.equals(jdbcTemplate.execute((ConnectionCallback<Boolean>) connection -> {
+			try (ResultSet tables = connection.getMetaData().getTables(connection.getCatalog(), null,
+					ALIAS_TABLE, new String[] {"TABLE"})) {
+				while (tables.next()) {
+					if (ALIAS_TABLE.equalsIgnoreCase(tables.getString("TABLE_NAME"))) {
+						return true;
+					}
+				}
+				return false;
+			}
+		}));
+	}
+
+	static JSONObject siteRecord(Site site, String domain, List<String> aliases) {
+		Set<String> normalized = new LinkedHashSet<>();
+		for (String value : aliases) {
+			String alias = IDN.toASCII(value.trim(), IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
+			if (alias.endsWith(".")) {
+				alias = alias.substring(0, alias.length() - 1);
+			}
+			if (!alias.equals(domain)) {
+				normalized.add(alias);
+			}
+		}
+		JSONObject payload = new JSONObject();
+		payload.put("id", site.getId());
+		payload.put("domain", domain);
+		payload.put("aliases", JSONArray.fromObject(normalized));
+		payload.put("frozen", Site.STATE_FREEZE.equals(site.getState()));
+		payload.put("expires_at", site.getExpiretime() == null ? 0 : Math.max(0, site.getExpiretime()));
+		return payload;
+	}
+
+	private static BaseVO send(String operation, String payload, String step, RemoteCommand remote) {
 		try {
-			remote.run(configureCommand(siteId, previous, normalized), "配置 SEO 发布机域名 " + normalized);
+			// 命令文本固定。JSON 从 SSH 标准输入发送，域名和站点数据无需参与 shell 拼接。
+			remote.run(EXECUTABLE + operation, step, payload.getBytes(StandardCharsets.UTF_8));
 			return BaseVO.success();
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
-			return BaseVO.failure("配置 SEO 发布机域名已中断，请重新提交");
+			return BaseVO.failure(step + "已中断，请重试同步");
 		} catch (IOException | JSchException e) {
-			LOGGER.log(Level.WARNING, "配置 SEO 发布机域名失败：" + normalized, e);
-			return BaseVO.failure("配置 SEO 发布机域名失败：" + HtmlUtils.htmlEscape(String.valueOf(e.getMessage())));
+			LOGGER.log(Level.WARNING, step + "失败", e);
+			return BaseVO.failure(HtmlUtils.htmlEscape(String.valueOf(e.getMessage())));
 		}
-	}
-
-	private static String configureCommand(Integer siteId, String oldDomain, String domain) {
-		String root = SeparatedSitePublisher.WEB_ROOT + domain;
-		String config = VHOSTS + domain + ".conf";
-		boolean rebind = !oldDomain.isEmpty();
-		String source = rebind ? SeparatedSitePublisher.WEB_ROOT + oldDomain
-				: siteId != null && siteId > 0 ? SeparatedSitePublisher.WEB_ROOT + siteId : "";
-		String legacy = rebind || source.isEmpty() ? "" : SeparatedSitePublisher.LEGACY_DRAFT_ROOT + siteId;
-		String oldConfig = rebind ? VHOSTS + oldDomain + ".conf" : "";
-		// 域名已通过 DomainUtil 校验，可以安全地放入固定脚本与 Nginx 配置。
-		// 同一把锁串行执行配置检测与重载，暂存文件不匹配 vhosts/*.conf。
-		// 只允许重试内容相同的配置，保留发布机上手工维护的同名配置。
-		String lockSource = source.isEmpty() ? "" : "flock -w 30 " + SeparatedSitePublisher.publishLock(source) + " ";
-		return lockSource + "flock -w 30 " + SeparatedSitePublisher.publishLock(root) + " "
-				+ "flock -w 30 " + VHOSTS + ".wangmarket-bind.lock /bin/sh -s <<'WANGMARKET_BIND'\n"
-				+ "set -eu\n"
-				+ "root=" + root + "\n"
-				+ "config=" + config + "\n"
-				+ "source=" + source + "\n"
-				+ "legacy=" + legacy + "\n"
-				+ "oldConfig=" + oldConfig + "\n"
-				+ "if [ -L \"$root\" ] || [ -L \"$config\" ] || [ -L \"$oldConfig\" ]; then "
-				+ "echo '站点目录或配置是符号链接' >&2; exit 1; fi\n"
-				+ "if [ -z \"$oldConfig\" ] && [ ! -e \"$source\" ] && [ ! -L \"$source\" ]; then source=$legacy; fi\n"
-				+ "if [ -L \"$source\" ] || { [ -e \"$source\" ] && [ ! -d \"$source\" ]; }; then "
-				+ "echo '原站点目录不是普通目录' >&2; exit 1; fi\n"
-				+ "if [ -d \"$source\" ] && [ -e \"$root\" ]; then "
-				+ "echo '目标域名目录已存在，请管理员检查，原站点目录已保留' >&2; exit 1; fi\n"
-				+ "tmp=$(mktemp \"${config}.tmp.XXXXXX\")\n"
-				+ "created=0\n"
-				+ "moved=0\n"
-				+ "oldBackup=\n"
-				+ "cleanup() {\n"
-				+ "    status=$?\n"
-				+ "    set +e\n"
-				+ "    if [ \"$status\" -ne 0 ]; then\n"
-				+ "        if [ \"$created\" -eq 1 ]; then rm -f -- \"$config\"; fi\n"
-				+ "        if [ \"$moved\" -eq 1 ]; then\n"
-				+ "            [ -z \"$mode\" ] || chmod \"$mode\" -- \"$root\"\n"
-				+ "            if ! mv -nT -- \"$root\" \"$source\" || [ -e \"$root\" ]; then "
-				+ "echo '原站点目录恢复失败，请管理员检查' >&2; fi\n"
-				+ "        fi\n"
-				+ "        if [ -n \"$oldBackup\" ] && [ ! -e \"$oldConfig\" ]; then\n"
-				+ "            if ! mv -nT -- \"$oldBackup\" \"$oldConfig\" || [ -e \"$oldBackup\" ]; then "
-				+ "echo \"原域名配置恢复失败，备份：$oldBackup\" >&2; fi\n"
-				+ "        fi\n"
-				+ "    elif [ -n \"$oldBackup\" ]; then\n"
-				+ "        rm -f -- \"$oldBackup\"\n"
-				+ "    fi\n"
-				+ "    rm -f -- \"$tmp\"\n"
-				+ "}\n"
-				+ "trap cleanup EXIT\n"
-				+ "trap 'exit 1' HUP INT TERM\n"
-				+ "cat >\"$tmp\" <<'WANGMARKET_NGINX'\n"
-				+ nginxConfig(domain)
-				+ "WANGMARKET_NGINX\n"
-				// 远端已成功但后台未收到响应时，允许对同一目标重试。
-				+ "if [ -n \"$oldConfig\" ] && [ ! -d \"$source\" ]; then\n"
-				+ "    if [ -e \"$oldConfig\" ] || [ ! -d \"$root\" ] || ! cmp -s \"$tmp\" \"$config\"; then "
-				+ "echo '原站点目录不存在，请管理员检查' >&2; exit 1; fi\n"
-				+ "fi\n"
-				// 只退役由本程序写出的配置，防止连同手工配置的其他域名或规则一起移除。
-				+ (rebind ? "if [ -e \"$oldConfig\" ]; then\n"
-						+ "    if [ ! -f \"$oldConfig\" ] || ! cmp -s \"$oldConfig\" - <<'WANGMARKET_OLD_NGINX'\n"
-						+ nginxConfig(oldDomain)
-						+ "WANGMARKET_OLD_NGINX\n"
-						+ "    then echo '原域名使用了自定义 Nginx 配置，请管理员检查' >&2; exit 1; fi\n"
-						+ "    backup=$(mktemp \"${oldConfig}.tmp.XXXXXX\")\n"
-						+ "    mv -fT -- \"$oldConfig\" \"$backup\"\n"
-						+ "    oldBackup=$backup\n"
-						+ "fi\n" : "")
-				+ "if [ -e \"$config\" ]; then\n"
-				+ "    if [ ! -f \"$config\" ] || ! cmp -s \"$tmp\" \"$config\"; then "
-				+ "echo '发布机已有不同的同名 Nginx 配置，请管理员检查' >&2; exit 1; fi\n"
-				+ "else\n"
-				+ "    ln -T -- \"$tmp\" \"$config\"\n"
-				+ "    created=1\n"
-				+ "fi\n"
-				+ "check=$(" + NGINX + " -t 2>&1) || { printf '%s\\n' \"$check\" >&2; exit 1; }\n"
-				+ "if printf '%s\\n' \"$check\" | grep -Fq 'conflicting server name \"" + domain + "\"'; then "
-				+ "printf '%s\\n' \"$check\" >&2; exit 1; fi\n"
-				// 语法检查通过才移动页面。重载失败时把目录和权限恢复，便于原样重试。
-				+ "if [ -d \"$source\" ]; then\n"
-				+ "    mode=$(stat -c '%a' -- \"$source\")\n"
-				+ "    if [ \"$(stat -c '%d' -- \"$source\")\" != \"$(stat -c '%d' -- "
-				+ SeparatedSitePublisher.WEB_ROOT + ")\" ]; then echo '原目录和域名目录必须位于同一文件系统' >&2; exit 1; fi\n"
-				+ "    mv -nT -- \"$source\" \"$root\"\n"
-				+ "    if [ -e \"$source\" ]; then echo '域名目录已存在' >&2; exit 1; fi\n"
-				+ "    moved=1\n"
-				+ "    if [ -z \"$oldConfig\" ]; then chmod 755 -- \"$root\"; fi\n"
-				+ "else\n"
-				+ "    mkdir -p -- \"$root\"\n"
-				+ "fi\n"
-				+ NGINX + " -s reload\n"
-				+ "WANGMARKET_BIND\n";
-	}
-
-	private static String nginxConfig(String domain) {
-		return "server {\n"
-				+ "    listen 80;\n"
-				+ "    server_name " + domain + ";\n"
-				+ "    root " + SeparatedSitePublisher.WEB_ROOT + domain + "/;\n"
-				+ "    index index.html;\n"
-				+ "}\n";
 	}
 
 	@FunctionalInterface
 	interface RemoteCommand {
-		void run(String command, String step) throws IOException, JSchException, InterruptedException;
+		void run(String command, String step, byte[] input) throws IOException, JSchException, InterruptedException;
 	}
 }

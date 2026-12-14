@@ -61,6 +61,8 @@ public class SiteServiceImpl implements SiteService {
 	private SiteColumnService siteColumnService;
 	@Resource
 	private TemplateService templateService;
+	@Resource
+	private SeoDomainBinding seoDomainBinding;
 
 	public BaseVO validateBindDomain(String bindDomain, int currentSiteId){
 		BaseVO vo = new BaseVO();
@@ -116,16 +118,22 @@ public class SiteServiceImpl implements SiteService {
 		}
 		String oldDomain = site.getBindDomain() == null ? "" : site.getBindDomain();
 		if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO && !domain.equals(DomainUtil.normalizeBindDomain(oldDomain))) {
-			Object lock = siteId == null || siteId <= 0 ? this : SeparatedSitePublisher.siteLock(siteId);
-			synchronized (lock) {
+			if (siteId == null || siteId <= 0) {
+				return BaseVO.failure("请先创建站点，再为 SEO 站点绑定域名");
+			}
+			synchronized (SeparatedSitePublisher.siteLock(siteId)) {
 				// 远端改名与保存共用站点锁，附件同步和文章清理读取改名后的最新域名。
 				if (domain.isEmpty()) {
 					return BaseVO.failure("SEO 分离发布站点暂不支持解除已绑定的域名");
 				}
-				if (oldDomain.isEmpty() && siteId != null && siteId > 0 && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
+				if (oldDomain.isEmpty() && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
 					return BaseVO.failure("站点编号与已有的绑定域名冲突，请管理员检查");
 				}
-				BaseVO configured = SeoDomainBinding.bind(siteId, oldDomain, domain);
+				BaseVO aliasValidation = seoDomainBinding.validateAdditionalDomain(domain, siteId);
+				if (aliasValidation.getResult() != BaseVO.SUCCESS) {
+					return aliasValidation;
+				}
+				BaseVO configured = seoDomainBinding.bind(site, oldDomain, domain);
 				if (configured.getResult() != BaseVO.SUCCESS) {
 					return configured;
 				}
