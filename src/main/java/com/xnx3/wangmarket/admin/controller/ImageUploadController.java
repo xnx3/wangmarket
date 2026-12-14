@@ -77,17 +77,9 @@ public class ImageUploadController extends BaseController {
 		}
 		int siteId = getSiteId();
 		UploadFileVO uploadFileVO = AttachmentUtil.uploadImage("site/"+siteId+"/news/", request, "image", 0);
+		SeparatedSitePublisher.syncUploadedImage(siteId, uploadFileVO);
 		
 		if(uploadFileVO.getResult() == UploadFileVO.SUCCESS){
-			// 保留原上传处理和本地文件，SEO 公网同步完成后才把可访问地址交给表单。
-			try {
-				uploadFileVO.setUrl(SeparatedSitePublisher.syncUploadedNewsImage(siteId,
-						uploadFileVO.getPath(), uploadFileVO.getUrl()));
-			} catch (IOException e) {
-				uploadFileVO.setBaseVO(UploadFileVO.FAILURE, e.getMessage());
-				uploadFileVO.setUrl(null);
-				return uploadFileVO;
-			}
 			//上传成功，写日志
 			ActionLogUtil.insert(request, "网站上传图片", uploadFileVO.getPath());
 		}

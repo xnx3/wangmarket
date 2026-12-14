@@ -86,6 +86,7 @@ import com.xnx3.wangmarket.admin.vo.bean.template.TemplateCompare.TemplateVarCom
 import com.xnx3.wangmarket.agencyadmin.entity.AgencyData;
 import com.xnx3.wangmarket.domain.CleanIOCacheMQListener;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.system.PublishUtil;
 
 import cn.zvo.http.Http;
@@ -851,6 +852,8 @@ public class TemplateController extends BaseController {
 		}
 		
 		uploadFileVO = AttachmentUtil.uploadImageByMultipartFile("site/"+getSiteId()+"/templateimage/", image);
+		// 模板直接使用返回的 URL，SEO 本地图片在公网可用后才返回成功。
+		SeparatedSitePublisher.syncUploadedImage(getSiteId(), uploadFileVO);
 		if(uploadFileVO.getResult() == UploadFileVO.SUCCESS){
 			//上传成功，写日志
 			ActionLogUtil.insert(request, "CMS模式下，模版页自由上传图片成功", uploadFileVO.getFileName());
