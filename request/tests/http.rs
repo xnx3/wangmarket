@@ -134,21 +134,44 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
 
     record["expires_at"] = json!(1);
     update("sync", record.clone())?;
-    assert!(
-        request("www.example.com", "/fileupload/photo.png?preview=1", "")?.ends_with("网站已到期")
-    );
+    for host in ["example.com", "www.example.com"] {
+        let response = request(host, "/fileupload/photo.png?preview=1", "")?;
+        assert!(response.starts_with("HTTP/1.1 403"));
+        assert!(response.ends_with("网站已到期"));
+    }
+    let head = request_raw(
+        "HEAD / HTTP/1.1\r\nHost: www.example.com\r\nConnection: close\r\n\r\n".into(),
+    )?;
+    assert!(head.starts_with("HTTP/1.1 403"));
+    assert!(head.ends_with("\r\n\r\n"));
+
+    // 续期只更新有效期，主域名和附加域名无需换绑即可恢复访问。
+    let renewed_expiry = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    record["expires_at"] = json!(renewed_expiry);
+    update("sync", record.clone())?;
+    for host in ["example.com", "www.example.com"] {
+        let response = request(host, "/fileupload/photo.png", "")?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.ends_with("photo"));
+    }
+
+    record["expires_at"] = json!(1);
     record["frozen"] = json!(true);
     update("sync", record.clone())?;
     assert!(request("example.com", "/?preview=1", "")?.ends_with("网站已冻结"));
 
     // 续期保留人工冻结。换绑后旧别名仍使用同一站点及附件。
-    record["expires_at"] = json!(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            + 3600
-    );
+    record["expires_at"] = json!(renewed_expiry);
+    update("sync", record.clone())?;
+    for host in ["example.com", "www.example.com"] {
+        let response = request(host, "/", "")?;
+        assert!(response.starts_with("HTTP/1.1 403"));
+        assert!(response.ends_with("网站已冻结"));
+    }
     record["domain"] = json!("new.example.com");
     update("bind", json!({"site": record, "previous": "example.com"}))?;
     assert!(request("example.com", "/", "")?.ends_with("网站不存在"));
