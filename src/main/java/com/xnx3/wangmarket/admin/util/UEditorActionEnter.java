@@ -118,12 +118,12 @@ public class UEditorActionEnter extends ActionEnter {
         return rootPath;
     }
 
-    /** 按 UEditor 的拼接方式去掉附件域名和项目名，由同步入口校验剩余的站点路径。 */
+    /** 涂鸦直接返回 /site/ 路径，普通上传保留原有的附件域名和项目名前缀匹配。 */
     static String imageStoragePath(String url, String domain, String projectName) {
-        if (url != null && url.startsWith("/")) {
+        if (url != null && url.startsWith("/site/")) {
             return url.substring(1);
         }
-        if (url == null || domain == null || projectName == null) {
+        if (url == null) {
             return null;
         }
         String prefix = domain + projectName;

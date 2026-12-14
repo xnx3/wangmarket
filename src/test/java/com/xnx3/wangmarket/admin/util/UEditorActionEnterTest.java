@@ -41,10 +41,18 @@ public class UEditorActionEnterTest {
     @Test
     public void stripsTheExactPrefixAlreadyAddedByTheLocalUploader() {
         assertEquals(PATH, UEditorActionEnter.imageStoragePath(DOMAIN + PATH, DOMAIN, ""));
-        assertEquals(PATH, UEditorActionEnter.imageStoragePath("/" + PATH, DOMAIN, ""));
         assertEquals(PATH, UEditorActionEnter.imageStoragePath(DOMAIN + "cdn/" + PATH, DOMAIN + "cdn/", ""));
         assertEquals(PATH, UEditorActionEnter.imageStoragePath(DOMAIN + "wangmarket" + PATH, DOMAIN, "wangmarket"));
         assertNull(UEditorActionEnter.imageStoragePath("http://other.test/" + PATH, DOMAIN, ""));
+    }
+
+    @Test
+    public void handlesScrawlPathsWithoutMaskingConfiguredUploadPrefixes() {
+        assertEquals(PATH, UEditorActionEnter.imageStoragePath("/" + PATH, DOMAIN, "editor/"));
+        assertEquals(PATH, UEditorActionEnter.imageStoragePath("/editor/" + PATH, "/", "editor/"));
+        assertEquals(PATH, UEditorActionEnter.imageStoragePath("//cdn.test/" + PATH, "//cdn.test/", ""));
+        assertNull(UEditorActionEnter.imageStoragePath("//other.test/" + PATH, DOMAIN, ""));
+        assertNull(UEditorActionEnter.imageStoragePath(null, DOMAIN, ""));
     }
 
     @Test
