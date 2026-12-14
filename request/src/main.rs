@@ -1,0 +1,226 @@
+mod sites;
+mod web;
+
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use rustix::fs::{flock, FlockOperation};
+use serde::{Deserialize, Serialize};
+use sites::{Site, Sites};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
+
+const MAX_CONTROL_BYTES: u64 = 8 * 1024 * 1024;
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(90);
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    site: Site,
+    previous: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+    Bind { binding: Binding },
+    Sync { site: Site },
+    Import { sites: Vec<Site> },
+}
+
+#[derive(Deserialize, Serialize)]
+struct Reply {
+    error: Option<String>,
+}
+
+fn main() {
+    let result = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [command] if command == "serve" => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .and_then(|runtime| runtime.block_on(serve())),
+        [group, operation] if group == "site" => manage(operation),
+        _ => Err(io::Error::other(
+            "用法：wangmarket-seo-public serve | site bind | site sync | site import",
+        )),
+    };
+    if let Err(error) = result {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
+
+fn setting(key: &str, default: &str) -> PathBuf {
+    env::var_os(key).map_or_else(|| PathBuf::from(default), PathBuf::from)
+}
+
+fn socket_path() -> PathBuf {
+    setting("WANGMARKET_SEO_SOCKET", "/run/wangmarket-seo/control.sock")
+}
+
+fn manage(operation: &str) -> io::Result<()> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream as LocalStream;
+
+    let input = read_control(std::io::stdin().lock())?;
+    let command = match operation {
+        "bind" => Command::Bind {
+            binding: serde_json::from_slice(&input)?,
+        },
+        "sync" => Command::Sync {
+            site: serde_json::from_slice(&input)?,
+        },
+        "import" => Command::Import {
+            sites: serde_json::from_slice(&input)?,
+        },
+        _ => return Err(io::Error::other("未知的站点管理命令")),
+    };
+    let mut socket = LocalStream::connect(socket_path())?;
+    socket.set_read_timeout(Some(CONTROL_TIMEOUT))?;
+    socket.set_write_timeout(Some(CONTROL_TIMEOUT))?;
+    serde_json::to_writer(&mut socket, &command)?;
+    socket.flush()?;
+    socket.shutdown(std::net::Shutdown::Write)?;
+    let reply: Reply = serde_json::from_reader(socket.take(64 * 1024))?;
+    match reply.error {
+        Some(error) => Err(io::Error::other(error)),
+        None => Ok(()),
+    }
+}
+
+fn read_control(input: impl io::Read) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    input.take(MAX_CONTROL_BYTES + 1).read_to_end(&mut bytes)?;
+    limit_control(&bytes)?;
+    Ok(bytes)
+}
+
+fn limit_control(bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > MAX_CONTROL_BYTES {
+        return Err(io::Error::other("站点管理请求过大"));
+    }
+    Ok(())
+}
+
+async fn serve() -> io::Result<()> {
+    let root_path = fs::canonicalize(setting("WANGMARKET_SEO_WEB_ROOT", "/mnt/web"))?;
+    let state_path = setting("WANGMARKET_SEO_STATE", "/var/lib/wangmarket-seo/sites.json");
+    let socket_path = socket_path();
+    let address = env::var("WANGMARKET_SEO_LISTEN").unwrap_or_else(|_| "0.0.0.0:80".into());
+    for path in [&state_path, &socket_path] {
+        let parent = fs::canonicalize(
+            path.parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?;
+        if parent.starts_with(&root_path) {
+            return Err(io::Error::other("状态文件和管理套接字必须位于网站目录之外"));
+        }
+    }
+    let (control, _instance_lock) = bind_control(&socket_path)?;
+    let sites = Arc::new(Sites::load(state_path, root_path.clone())?);
+    let web = Arc::new(web::Web {
+        root: File::open(root_path)?,
+        sites: Arc::clone(&sites),
+    });
+    let listener = TcpListener::bind(&address).await?;
+    eprintln!("网站访问服务已启动：{address}");
+    let connections = Arc::new(Semaphore::new(4096));
+    tokio::spawn(control_loop(control, sites));
+    loop {
+        let (socket, _) = match listener.accept().await {
+            Ok(connection) => connection,
+            Err(error) => {
+                eprintln!("接收 HTTP 连接失败：{error}");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+        };
+        let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
+            continue;
+        };
+        let web = Arc::clone(&web);
+        tokio::spawn(async move {
+            let _permit = permit;
+            let handler = service_fn(move |request| {
+                let web = Arc::clone(&web);
+                async move { web.respond(request).await }
+            });
+            let connection = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .max_buf_size(32 * 1024)
+                .serve_connection(TokioIo::new(socket), handler);
+            // 给长期空闲或阻塞的连接设置总时限，避免长期占用文件和连接名额。
+            let _ = timeout(Duration::from_secs(900), connection).await;
+        });
+    }
+}
+
+fn bind_control(path: &Path) -> io::Result<(UnixListener, File)> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.with_extension("lock"))?;
+    flock(&lock, FlockOperation::NonBlockingLockExclusive)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(path)?,
+        Ok(_) => return Err(io::Error::other("管理套接字路径已被占用")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
+    Ok((listener, lock))
+}
+
+async fn control_loop(listener: UnixListener, sites: Arc<Sites>) {
+    loop {
+        match listener.accept().await {
+            Ok((mut socket, _)) => {
+                let result = handle_control(&mut socket, Arc::clone(&sites)).await;
+                let reply = Reply {
+                    error: result.err().map(|error| error.to_string()),
+                };
+                if let Ok(bytes) = serde_json::to_vec(&reply) {
+                    let _ = timeout(Duration::from_secs(5), socket.write_all(&bytes)).await;
+                }
+            }
+            Err(error) => {
+                eprintln!("接收站点管理连接失败：{error}");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+}
+
+async fn handle_control(socket: &mut UnixStream, sites: Arc<Sites>) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    timeout(
+        Duration::from_secs(10),
+        socket.take(MAX_CONTROL_BYTES + 1).read_to_end(&mut bytes),
+    )
+    .await??;
+    limit_control(&bytes)?;
+    let command = serde_json::from_slice(&bytes)?;
+    tokio::task::spawn_blocking(move || match command {
+        Command::Bind { binding } => sites.bind(binding.site, binding.previous.as_deref()),
+        Command::Sync { site } => sites.apply(vec![site]),
+        Command::Import { sites: records } => sites.apply(records),
+    })
+    .await?
+}

@@ -1,0 +1,349 @@
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufReader, BufWriter, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+
+use rustix::fs::{flock, renameat_with, FlockOperation, RenameFlags, CWD};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Site {
+    pub id: u32,
+    pub domain: String,
+    pub aliases: Vec<String>,
+    pub frozen: bool,
+    pub expires_at: u64,
+}
+
+impl Site {
+    fn normalize(&mut self) -> io::Result<()> {
+        if self.id == 0 {
+            return Err(invalid("站点 ID 必须大于零"));
+        }
+        self.domain = normalize_domain(&self.domain).ok_or_else(|| invalid("主域名格式不正确"))?;
+        if self.domain.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(invalid("主域名不能只包含数字"));
+        }
+        for alias in &mut self.aliases {
+            *alias = normalize_domain(alias).ok_or_else(|| invalid("附加域名格式不正确"))?;
+        }
+        self.aliases.sort_unstable();
+        self.aliases.dedup();
+        self.aliases.retain(|alias| alias != &self.domain);
+        Ok(())
+    }
+}
+
+/// HTTP 域名和后台登记使用同一规则。国际化域名由后台转成 ASCII 后传入。
+pub fn normalize_domain(domain: &str) -> Option<String> {
+    let domain = domain.strip_suffix('.').unwrap_or(domain);
+    if domain.len() > 253
+        || domain.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+    {
+        return None;
+    }
+    Some(domain.to_ascii_lowercase())
+}
+
+#[derive(Default)]
+struct Registry {
+    sites: BTreeMap<u32, Arc<Site>>,
+    domains: HashMap<String, Arc<Site>>,
+}
+
+impl Registry {
+    fn from_sites(sites: Vec<Site>) -> io::Result<Self> {
+        let mut registry = Self::default();
+        for mut site in sites {
+            site.normalize()?;
+            let site = Arc::new(site);
+            for domain in std::iter::once(&site.domain).chain(&site.aliases) {
+                if registry
+                    .domains
+                    .insert(domain.clone(), Arc::clone(&site))
+                    .is_some()
+                {
+                    return Err(invalid(format!("域名已被其他站点绑定：{domain}")));
+                }
+            }
+            if registry.sites.insert(site.id, site).is_some() {
+                return Err(invalid("站点 ID 重复"));
+            }
+        }
+        Ok(registry)
+    }
+}
+
+pub struct Sites {
+    path: PathBuf,
+    root: PathBuf,
+    registry: RwLock<Registry>,
+    update: Mutex<()>,
+}
+
+impl Sites {
+    pub fn load(path: PathBuf, root: PathBuf) -> io::Result<Self> {
+        let records = match File::open(&path) {
+            Ok(file) => serde_json::from_reader(BufReader::new(file))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            path,
+            root,
+            registry: RwLock::new(Registry::from_sites(records)?),
+            update: Mutex::new(()),
+        })
+    }
+
+    pub fn lookup(&self, domain: &str) -> Option<Arc<Site>> {
+        self.registry.read().unwrap().domains.get(domain).cloned()
+    }
+
+    /// 单站覆盖和迁移导入共用校验。磁盘写入期间，请求继续使用已生效的快照。
+    pub fn apply(&self, records: Vec<Site>) -> io::Result<()> {
+        let _update = self.update.lock().unwrap();
+        let records = Registry::from_sites(records)?;
+        for site in records.sites.values() {
+            if !directory_exists(&self.root.join(&site.domain))? {
+                return Err(invalid(format!("站点目录不存在：{}", site.domain)));
+            }
+            if self
+                .registry
+                .read()
+                .unwrap()
+                .sites
+                .get(&site.id)
+                .is_some_and(|old| old.domain != site.domain)
+            {
+                return Err(invalid("主域名已变更，请使用站点绑定命令"));
+            }
+        }
+        self.save(self.merge(records)?)
+    }
+
+    /// 与整站发布共用目录锁，换绑只移动主域名目录，已上传的附件随目录保留。
+    pub fn bind(&self, mut site: Site, previous: Option<&str>) -> io::Result<()> {
+        let _update = self.update.lock().unwrap();
+        site.normalize()?;
+        let previous = previous
+            .map(|domain| normalize_domain(domain).ok_or_else(|| invalid("原域名格式不正确")))
+            .transpose()?;
+        {
+            let current = self.registry.read().unwrap();
+            if current.sites.get(&site.id).is_some_and(|old| {
+                old.domain != site.domain && Some(&old.domain) != previous.as_ref()
+            }) {
+                return Err(invalid("站点当前主域名已变更，请重新读取后重试"));
+            }
+            if previous
+                .as_ref()
+                .and_then(|domain| current.domains.get(domain))
+                .is_some_and(|owner| owner.id != site.id)
+            {
+                return Err(invalid("原域名已有其他站点绑定"));
+            }
+        }
+        let next = self.merge(Registry::from_sites(vec![site.clone()])?)?;
+        let target = self.root.join(&site.domain);
+        let original = previous.as_deref().filter(|domain| *domain != site.domain);
+        let source_name = original
+            .map(str::to_owned)
+            .unwrap_or_else(|| site.id.to_string());
+        let _source_lock = self.lock_directory(&source_name)?;
+        let _target_lock = self.lock_directory(&site.domain)?;
+        let mut source = self.root.join(source_name);
+        let legacy_draft = if original.is_none() && !directory_exists(&source)? {
+            if let Some(parent) = self.root.parent() {
+                source = parent.join("wangmarket-drafts").join(site.id.to_string());
+            }
+            true
+        } else {
+            original.is_none()
+        };
+        let has_source = directory_exists(&source)?;
+        let has_target = directory_exists(&target)?;
+        let mut restore_mode = None;
+        if has_source {
+            if has_target {
+                return Err(invalid("目标域名目录已存在，原站点目录已保留"));
+            }
+            if legacy_draft {
+                restore_mode = Some(fs::metadata(&source)?.permissions());
+            }
+            renameat_with(CWD, &source, CWD, &target, RenameFlags::NOREPLACE)?;
+        } else if !has_target {
+            if original.is_some() {
+                return Err(invalid("原域名目录不存在"));
+            }
+            fs::create_dir(&target)?;
+        }
+        let result = (|| {
+            if restore_mode.is_some() || (!has_source && !has_target) {
+                fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+            }
+            self.save(next)
+        })();
+        if let Err(error) = result {
+            let rollback = if has_source {
+                let moved = renameat_with(CWD, &target, CWD, &source, RenameFlags::NOREPLACE)
+                    .map_err(io::Error::from);
+                moved.and_then(|()| match restore_mode {
+                    Some(mode) => fs::set_permissions(&source, mode),
+                    None => Ok(()),
+                })
+            } else if !has_target {
+                fs::remove_dir(&target)
+            } else {
+                Ok(())
+            };
+            return match rollback {
+                Ok(()) => Err(error),
+                Err(rollback) => Err(io::Error::other(format!(
+                    "站点绑定失败：{error}。恢复目录失败：{rollback}"
+                ))),
+            };
+        }
+        Ok(())
+    }
+
+    fn lock_directory(&self, name: &str) -> io::Result<File> {
+        let lock = OpenOptions::new()
+            .read(true)
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o664)
+            .open(self.root.join(format!(".{name}.publish.lock")))?;
+        // 后台发布命令最多等待 60 秒。绑定遇到正在发布的目录时由后台提示重试。
+        flock(&lock, FlockOperation::NonBlockingLockExclusive)
+            .map_err(|error| io::Error::other(format!("站点目录正在发布或无法加锁：{error}")))?;
+        Ok(lock)
+    }
+
+    fn merge(&self, records: Registry) -> io::Result<Registry> {
+        let mut merged = self.registry.read().unwrap().sites.clone();
+        merged.extend(records.sites);
+        Registry::from_sites(merged.values().map(|site| (**site).clone()).collect())
+    }
+
+    fn save(&self, next: Registry) -> io::Result<()> {
+        if self.registry.read().unwrap().sites == next.sites && self.path.exists() {
+            return Ok(());
+        }
+        self.persist(&next)?;
+        *self.registry.write().unwrap() = next;
+        Ok(())
+    }
+
+    fn persist(&self, registry: &Registry) -> io::Result<()> {
+        let directory = self.path.parent().unwrap_or(Path::new("."));
+        let directory = if directory.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            directory
+        };
+        let directory_file = File::open(directory)?;
+        let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+        {
+            let mut output = BufWriter::new(staged.as_file_mut());
+            let sites: Vec<&Site> = registry.sites.values().map(Arc::as_ref).collect();
+            serde_json::to_writer(&mut output, &sites)?;
+            output.flush()?;
+        }
+        staged.as_file().sync_all()?;
+        staged.persist(&self.path)?;
+        // 原子替换后磁盘已显示新状态。目录同步失败时仍切换内存，并记下持久化告警。
+        if let Err(error) = directory_file.sync_all() {
+            eprintln!("站点状态已替换，目录同步失败：{error}");
+        }
+        Ok(())
+    }
+}
+
+fn directory_exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => Err(invalid(format!("站点路径不是普通目录：{}", path.display()))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn site(id: u32, domain: &str, aliases: &[&str]) -> Site {
+        Site {
+            id,
+            domain: domain.into(),
+            aliases: aliases.iter().map(|alias| (*alias).into()).collect(),
+            frozen: false,
+            expires_at: 0,
+        }
+    }
+
+    #[test]
+    fn aliases_share_state_and_survive_restart() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("sites.json");
+        let sites = Sites::load(path.clone(), temp.path().into())?;
+        let mut current = site(42, "example.com", &["WWW.Example.com."]);
+        sites.bind(current.clone(), None)?;
+        fs::write(temp.path().join("example.com/index.html"), "home")?;
+        assert!(Arc::ptr_eq(
+            &sites.lookup("example.com").unwrap(),
+            &sites.lookup("www.example.com").unwrap()
+        ));
+        current.domain = "other.example".into();
+        current.frozen = true;
+        current.expires_at = 1;
+        sites.bind(current, Some("example.com"))?;
+        assert!(sites.lookup("example.com").is_none());
+        assert_eq!(
+            fs::read_to_string(temp.path().join("other.example/index.html"))?,
+            "home"
+        );
+        let restarted = Sites::load(path, temp.path().into())?;
+        let alias = restarted.lookup("www.example.com").unwrap();
+        assert_eq!(alias.domain, "other.example");
+        assert!(alias.frozen);
+        assert_eq!(alias.expires_at, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_domain_and_failed_persistence_keep_current_state() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("sites.json");
+        let sites = Sites::load(path.clone(), temp.path().into())?;
+        sites.bind(site(1, "example.com", &["www.example.com"]), None)?;
+        assert!(sites.bind(site(2, "www.example.com", &[]), None).is_err());
+        assert_eq!(sites.lookup("www.example.com").unwrap().id, 1);
+        std::fs::remove_file(&path)?;
+        std::fs::create_dir(path)?;
+        assert!(sites
+            .bind(site(1, "example.org", &[]), Some("example.com"))
+            .is_err());
+        assert!(sites.lookup("example.org").is_none());
+        assert_eq!(sites.lookup("example.com").unwrap().id, 1);
+        assert!(temp.path().join("example.com").is_dir());
+        Ok(())
+    }
+}
