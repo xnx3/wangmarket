@@ -14,6 +14,7 @@ import com.baidu.ueditor.define.ActionMap;
 import com.xnx3.j2ee.util.SystemUtil;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher.AttachmentType;
 import com.xnx3.wangmarket.system.PublishUtil;
 
 /** UEditor 操作入口，保留编辑器的上传处理及远程图片的会话权限检查。 */
@@ -33,35 +34,35 @@ public class UEditorActionEnter extends ActionEnter {
         if ("uploadscrawl".equals(action)) {
             return result("涂鸦功能已移除，请使用图片上传");
         }
-        Integer type = ActionMap.mapping.get(action);
-        Site site = SessionUtil.getSite();
-        if (type != null && writesAttachment(type)) {
-            String domainError = PublishUtil.getAttachmentUploadError(site);
-            if (domainError != null) {
-                return result(domainError);
-            }
+        int type = ActionMap.mapping.getOrDefault(action, -1);
+        AttachmentType attachment = attachmentType(type);
+        if (attachment == null) {
+            return super.invoke();
         }
-        if ("uploadimage".equals(action)) {
-            // 先由编辑器完成登录、上传权限和文件校验，再处理本次上传的成功回包。
+        Site site = SessionUtil.getSite();
+        String domainError = PublishUtil.getAttachmentUploadError(site);
+        if (domainError != null) {
+            return result(domainError);
+        }
+        if (type != ActionMap.CATCH_IMAGE) {
+            // 图片、附件和视频共用 UEditor 的上传流程，由编辑器按动作校验权限、后缀和大小。
             String response = super.invoke();
             if (site == null) {
                 return response;
             }
-            return syncImageResponse(response, url -> {
+            return syncUploadResponse(response, url -> {
                 FileUpload editorUpload = ConfigManager.getFileUpload();
                 if (!editorUpload.isStorage(LocalStorage.class)) {
                     return url;
                 }
-                String path = imageStoragePath(url, editorUpload.getDomain(),
+                String path = storagePath(url, editorUpload.getDomain(),
                         com.baidu.qikemi.packages.utils.SystemUtil.getProjectName());
                 // UEditor 1.4 的本地文件写到 ConfigManager 的根目录下。
                 String localRoot = new File(getConfigRoot()).getPath() + File.separator;
-                return SeparatedSitePublisher.syncUploadedNewsImage(site.getId(), path, url, localRoot);
+                return SeparatedSitePublisher.syncUploadedNewsAttachment(site.getId(), path, url, localRoot, attachment);
             });
         }
-        if (!ActionMap.mapping.containsKey(action) || ActionMap.getType(action) != ActionMap.CATCH_IMAGE) {
-            return super.invoke();
-        }
+        // 抓图按每张图片分别同步和返回结果。
         if (!SessionUtil.isLogin()) {
             return result("请先登陆");
         }
@@ -103,10 +104,19 @@ public class UEditorActionEnter extends ActionEnter {
         }
     }
 
-    /** 图片、涂鸦、视频、附件和抓取图片都会写出文件，配置和列表动作不需要域名。 */
-    static boolean writesAttachment(int type) {
-        return type == ActionMap.UPLOAD_IMAGE || type == ActionMap.UPLOAD_VIDEO
-                || type == ActionMap.UPLOAD_FILE || type == ActionMap.CATCH_IMAGE;
+    /** 只有写入附件的动作需要检查站点域名，配置、列表等请求直接交给编辑器。 */
+    static AttachmentType attachmentType(int type) {
+        switch (type) {
+            case ActionMap.UPLOAD_IMAGE:
+            case ActionMap.CATCH_IMAGE:
+                return AttachmentType.IMAGE;
+            case ActionMap.UPLOAD_FILE:
+                return AttachmentType.FILE;
+            case ActionMap.UPLOAD_VIDEO:
+                return AttachmentType.VIDEO;
+            default:
+                return null;
+        }
     }
 
     /** 与 ActionEnter 使用相同的根目录选择规则，兼容源码目录启动。 */
@@ -122,7 +132,7 @@ public class UEditorActionEnter extends ActionEnter {
     }
 
     /** 按 UEditor 的拼接方式去掉附件域名和项目名，由同步入口校验剩余的站点路径。 */
-    static String imageStoragePath(String url, String domain, String projectName) {
+    static String storagePath(String url, String domain, String projectName) {
         if (url == null) {
             return null;
         }
@@ -130,22 +140,23 @@ public class UEditorActionEnter extends ActionEnter {
         return url.startsWith(prefix) ? url.substring(prefix.length()) : null;
     }
 
-    static String syncImageResponse(String response, ImageSync sync) {
-        JSONObject image = new JSONObject(response);
-        if (!"SUCCESS".equals(image.optString("state"))) {
+    /** 保留原始文件名、类型及大小。同步失败时去掉本地地址，避免编辑器将其写入正文。 */
+    static String syncUploadResponse(String response, AttachmentSync sync) {
+        JSONObject upload = new JSONObject(response);
+        if (!"SUCCESS".equals(upload.optString("state"))) {
             return response;
         }
-        String originalUrl = image.optString("url");
+        String originalUrl = upload.optString("url");
         try {
             String publicUrl = sync.upload(originalUrl);
-            return originalUrl.equals(publicUrl) ? response : image.put("url", publicUrl).toString();
+            return originalUrl.equals(publicUrl) ? response : upload.put("url", publicUrl).toString();
         } catch (IOException e) {
             return new JSONObject().put("state", e.getMessage()).toString();
         }
     }
 
     @FunctionalInterface
-    interface ImageSync {
+    interface AttachmentSync {
         String upload(String originalUrl) throws IOException;
     }
 
