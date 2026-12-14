@@ -30,6 +30,9 @@ public class UEditorActionEnter extends ActionEnter {
     @Override
     public String invoke() {
         String action = request.getParameter("action");
+        if ("uploadscrawl".equals(action)) {
+            return result("涂鸦功能已移除，请使用图片上传");
+        }
         Integer type = ActionMap.mapping.get(action);
         Site site = SessionUtil.getSite();
         if (type != null && writesAttachment(type)) {
@@ -38,7 +41,7 @@ public class UEditorActionEnter extends ActionEnter {
                 return result(domainError);
             }
         }
-        if ("uploadimage".equals(action) || "uploadscrawl".equals(action)) {
+        if ("uploadimage".equals(action)) {
             // 先由编辑器完成登录、上传权限和文件校验，再处理本次上传的成功回包。
             String response = super.invoke();
             if (site == null) {
@@ -102,8 +105,8 @@ public class UEditorActionEnter extends ActionEnter {
 
     /** 图片、涂鸦、视频、附件和抓取图片都会写出文件，配置和列表动作不需要域名。 */
     static boolean writesAttachment(int type) {
-        return type == ActionMap.UPLOAD_IMAGE || type == ActionMap.UPLOAD_SCRAWL
-                || type == ActionMap.UPLOAD_VIDEO || type == ActionMap.UPLOAD_FILE || type == ActionMap.CATCH_IMAGE;
+        return type == ActionMap.UPLOAD_IMAGE || type == ActionMap.UPLOAD_VIDEO
+                || type == ActionMap.UPLOAD_FILE || type == ActionMap.CATCH_IMAGE;
     }
 
     /** 与 ActionEnter 使用相同的根目录选择规则，兼容源码目录启动。 */
@@ -118,11 +121,8 @@ public class UEditorActionEnter extends ActionEnter {
         return rootPath;
     }
 
-    /** 涂鸦直接返回 /site/ 路径，普通上传保留原有的附件域名和项目名前缀匹配。 */
+    /** 按 UEditor 的拼接方式去掉附件域名和项目名，由同步入口校验剩余的站点路径。 */
     static String imageStoragePath(String url, String domain, String projectName) {
-        if (url != null && url.startsWith("/site/")) {
-            return url.substring(1);
-        }
         if (url == null) {
             return null;
         }
