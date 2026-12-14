@@ -31,6 +31,7 @@ import com.xnx3.wangmarket.admin.entity.Carousel;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.service.CarouselService;
 import com.xnx3.wangmarket.admin.service.SiteService;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 
 import net.sf.json.JSONObject;
@@ -164,12 +165,14 @@ public class CarouselController extends BaseController {
 			}else{
 				uploadFile = AttachmentUtil.uploadImageByMultipartFile(G.getCarouselPath(site), imageFile, G.CAROUSEL_MAXWIDTH);
 			}
+			// 轮播缓存兼容文件名和完整网址，公网同步成功后才替换原图。
+			String image = SeparatedSitePublisher.syncUploadedImage(site.getId(), uploadFile);
 			if(uploadFile.getResult() == UploadFileVO.FAILURE){
 				return error(model, uploadFile.getInfo());
 			}
 			
 			oldImage = c.getImage();
-			c.setImage(uploadFile.getFileName());
+			c.setImage(image);
 		}
 		c.setIsshow(carousel.getIsshow());
 		c.setRank(carousel.getRank());
@@ -315,12 +318,13 @@ public class CarouselController extends BaseController {
 					
 					//判断，如果是PC端的话，不用进行压缩
 					UploadFileVO uploadFile = AttachmentUtil.uploadImageByMultipartFile(G.getCarouselPath(site), imageFile, 0);
+					String image = SeparatedSitePublisher.syncUploadedImage(site.getId(), uploadFile);
 					if(uploadFile.getResult() == UploadFileVO.FAILURE){
 						json.put("result", "0");
 						json.put("info", uploadFile.getInfo());
 					}else{
 						oldImage = carousel.getImage();
-						carousel.setImage(uploadFile.getFileName());
+						carousel.setImage(image);
 						
 						sqlService.save(carousel);
 						ActionLogUtil.insertUpdateDatabase(request, carousel.getId(), "修改轮播图", carousel.getUrl());
@@ -394,11 +398,12 @@ public class CarouselController extends BaseController {
 			}
 			//上传了图片，进行判断
 			UploadFileVO uploadFile = AttachmentUtil.uploadImageByMultipartFile(G.getCarouselPath(site), imageFile, 0);
+			String image = SeparatedSitePublisher.syncUploadedImage(site.getId(), uploadFile);
 			if(uploadFile.getResult() == UploadFileVO.SUCCESS){
 				//上传成功
 				//记下旧图片的地址，以便删除
 				oldImage = carousel.getImage() != null ? carousel.getImage() : "";
-				carousel.setImage(uploadFile.getFileName());
+				carousel.setImage(image);
 				sqlService.save(carousel);
 				
 				ActionLogUtil.insertUpdateDatabase(request, carousel.getId(), "修改Banner", carousel.getUrl());
