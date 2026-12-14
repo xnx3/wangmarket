@@ -13,6 +13,7 @@ import com.xnx3.j2ee.pluginManage.controller.BasePluginController;
 import com.xnx3.j2ee.util.AttachmentUtil;
 import com.xnx3.j2ee.vo.UploadFileVO;
 import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
 import com.xnx3.wangmarket.system.PublishUtil;
@@ -42,6 +43,8 @@ public class MarkDownEditPluginController extends BasePluginController {
 			json.put("message", domainError);
 		}else{
 			uploadFileVO = AttachmentUtil.uploadImage("site/"+site.getId()+"/news/", request, "editormd-image-file", 0);
+			// Markdown 会直接把返回地址写入正文，使用与文章头图一致的公网同步结果。
+			SeparatedSitePublisher.syncUploadedImage(site.getId(), uploadFileVO);
 			if(uploadFileVO.getResult() == UploadFileVO.SUCCESS){
 				json.put("success", 1);
 				json.put("message", "上传成功");
