@@ -24,6 +24,7 @@ import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.service.SiteService;
 import com.xnx3.wangmarket.domain.bean.MQBean;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 /**
  * 网站管理
@@ -77,7 +78,25 @@ public class AdminSiteController extends BaseController {
 		}
 		ActionLogUtil.insert(request, site.getId(), "总管理后台，网站管理,网站详情", site.getName());
 		model.addAttribute("site", site);
+		model.addAttribute("seoSite", PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO
+				&& site.getBindDomain() != null && !site.getBindDomain().trim().isEmpty());
 		return "/superadmin/site/view";
+	}
+
+	/** 续费或冻结已经保存时，由管理员单独重试公网同步。 */
+	@RequiresPermissions("adminSiteList")
+	@RequestMapping(value="syncSeoSite.json", method = RequestMethod.POST)
+	@ResponseBody
+	public BaseVO syncSeoSite(@RequestParam("siteid") int siteid) {
+		return siteService.syncSeoSite(siteid);
+	}
+
+	/** 导出现有 SEO 站点的主域名、附加域名及有效期，供公网机首次导入。 */
+	@RequiresPermissions("adminSiteList")
+	@RequestMapping(value="exportSeoSites.json", method = RequestMethod.GET, produces = "application/json;charset=UTF-8")
+	@ResponseBody
+	public String exportSeoSites() {
+		return siteService.exportSeoSites();
 	}
 	
 
@@ -117,8 +136,8 @@ public class AdminSiteController extends BaseController {
 		mqBean.setType(MQBean.TYPE_STATE);
 		mqBean.setSimpleSite(new SimpleSite(site));
 		siteService.updateDomainServers(mqBean);
-		
-		return success();
+		BaseVO sync = siteService.syncSeoSite(siteid);
+		return sync.getResult() == BaseVO.SUCCESS ? success() : error("站点已冻结，" + sync.getInfo());
 	}
 	
 
@@ -157,8 +176,8 @@ public class AdminSiteController extends BaseController {
 		mqBean.setType(MQBean.TYPE_STATE);
 		mqBean.setSimpleSite(new SimpleSite(site));
 		siteService.updateDomainServers(mqBean);
-		
-		return success();
+		BaseVO sync = siteService.syncSeoSite(siteid);
+		return sync.getResult() == BaseVO.SUCCESS ? success() : error("站点已解冻，" + sync.getInfo());
 	}
 	
 	/**

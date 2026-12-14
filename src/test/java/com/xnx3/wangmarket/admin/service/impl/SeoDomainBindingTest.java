@@ -11,6 +11,8 @@ import java.util.Arrays;
 import java.util.Collections;
 
 import org.junit.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.wangmarket.admin.entity.Site;
@@ -60,5 +62,21 @@ public class SeoDomainBindingTest {
 		});
 		assertEquals(BaseVO.FAILURE, result.getResult());
 		assertTrue(result.getInfo().contains("&lt;已绑定&gt;"));
+	}
+
+	@Test
+	public void optionalPluginTableProtectsDomainsAlreadyAssignedToOtherSites() {
+		SingleConnectionDataSource database = new SingleConnectionDataSource("jdbc:sqlite::memory:", true);
+		try {
+			JdbcTemplate jdbc = new JdbcTemplate(database);
+			SeoDomainBinding binding = new SeoDomainBinding(null, jdbc);
+			assertEquals(BaseVO.SUCCESS, binding.validateAdditionalDomain("www.example.com", 42).getResult());
+			jdbc.execute("CREATE TABLE plugin_more_domain (siteid INTEGER, domain TEXT)");
+			jdbc.update("INSERT INTO plugin_more_domain VALUES (?, ?)", 7, "  WWW.Example.COM.  ");
+			assertEquals(BaseVO.FAILURE, binding.validateAdditionalDomain("www.example.com", 42).getResult());
+			assertEquals(BaseVO.SUCCESS, binding.validateAdditionalDomain("www.example.com", 7).getResult());
+		} finally {
+			database.destroy();
+		}
 	}
 }

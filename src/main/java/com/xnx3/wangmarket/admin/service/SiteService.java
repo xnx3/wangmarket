@@ -82,6 +82,12 @@ public interface SiteService {
 	 */
 //	public void updateDomainServers(int siteid);
 	public void updateDomainServers(MQBean mqBean);
+
+	/** 将数据库已提交的站点状态同步到 SEO 发布机。 */
+	public BaseVO syncSeoSite(int siteId);
+
+	/** 导出 SEO 访问程序首次迁移所需的 JSON 站点记录。 */
+	public String exportSeoSites();
 	
 	/**
 	 * 修改、新增、隐藏某个栏目后，设置 Site.columnId，这里返回columnId的值

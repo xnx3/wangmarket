@@ -15,8 +15,6 @@ import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import javax.annotation.Resource;
-
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -40,14 +38,21 @@ public class SeoDomainBinding {
 	private static final String EXECUTABLE = "/usr/local/bin/wangmarket-seo-public site ";
 	private static final String ALIAS_TABLE = "plugin_more_domain";
 
-	@Resource
-	private SqlService sqlService;
-	@Resource
-	private JdbcTemplate jdbcTemplate;
+	private final SqlService sqlService;
+	private final JdbcTemplate jdbcTemplate;
+
+	public SeoDomainBinding(SqlService sqlService, JdbcTemplate jdbcTemplate) {
+		this.sqlService = sqlService;
+		this.jdbcTemplate = jdbcTemplate;
+	}
 
 	/** 首次绑定和换绑都由 Rust 同时处理目录与访问记录，成功后后台再保存新主域名。 */
 	BaseVO bind(Site site, String oldDomain, String domain) {
 		try {
+			BaseVO validation = validateAdditionalDomain(domain, site.getId());
+			if (validation.getResult() != BaseVO.SUCCESS) {
+				return validation;
+			}
 			JSONObject record = siteRecord(site, domain, aliases(site.getId()));
 			return bind(record, oldDomain, SeparatedSitePublisher::runRemoteCommand);
 		} catch (RuntimeException e) {
@@ -70,7 +75,7 @@ public class SeoDomainBinding {
 
 	/** 从数据库重读完整记录。冻结、续期和域名变更共用站点锁，避免较早通知覆盖新状态。 */
 	public BaseVO sync(int siteId) {
-		if (siteId <= 0) {
+		if (siteId <= 0 || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
 			return BaseVO.success();
 		}
 		synchronized (SeparatedSitePublisher.siteLock(siteId)) {
@@ -94,6 +99,9 @@ public class SeoDomainBinding {
 
 	/** 用于导入已有站点。先从后台取完整状态，再在新访问服务启用公网端口前导入。 */
 	public String exportSites() {
+		if (PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
+			return "[]";
+		}
 		Map<Integer, List<String>> allAliases = new HashMap<>();
 		if (hasAliasTable()) {
 			jdbcTemplate.query("SELECT siteid, domain FROM " + ALIAS_TABLE, row -> {

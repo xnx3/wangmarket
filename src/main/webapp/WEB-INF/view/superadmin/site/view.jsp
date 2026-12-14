@@ -44,6 +44,12 @@
 			<td class="iw_table_td_view_name">绑定域名</td>
 			<td class="ignore"><a href="http://${site.bindDomain }" target="_black">${site.bindDomain }</a></td>
 		</tr>
+		<c:if test="${seoSite}">
+			<tr>
+				<td>公网访问状态</td>
+				<td><button type="button" class="layui-btn layui-btn-sm" onclick="syncSeoSite()">同步公网状态</button></td>
+			</tr>
+		</c:if>
 		<tr>
 			<td>公司名</td>
 			<td class="ignore">${site.companyName }</td>
@@ -65,6 +71,16 @@
 var index = parent.layer.getFrameIndex(window.name); //获取窗口索引
 parent.layer.iframeAuto(index);
 
+function syncSeoSite(){
+	wm.post('syncSeoSite.json', {siteid: ${site.id}}, function(data){
+		if(data.result == '1'){
+			parent.msg.success('公网状态已同步');
+		}else{
+			parent.msg.failure(data.info);
+		}
+	});
+}
+
 function deleteNews(id){
 	if(confirm("确定要删除吗？删除后不可恢复！")){
 		window.location.href="delete.do?id="+id;
@@ -75,4 +91,4 @@ function cancelLegitimate(id){
 }
 </script>
 
-<jsp:include page="/wm/common/foot.jsp"></jsp:include> 
+<jsp:include page="/wm/common/foot.jsp"></jsp:include>

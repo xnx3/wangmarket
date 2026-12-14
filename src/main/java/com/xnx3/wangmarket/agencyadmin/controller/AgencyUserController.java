@@ -653,6 +653,13 @@ public class AgencyUserController extends BaseController {
 			@RequestParam(value = "siteid", required = true) int siteid,
 			@RequestParam(value = "year", required = false, defaultValue = "0") int year){
 		BaseVO vo = transactionalService.siteXuFei(request, siteid, year);
+		// 续费事务已经提交。SSH 失败时扣费和有效期均已保存，管理员可单独补同步。
+		if (vo.getResult() == BaseVO.SUCCESS) {
+			BaseVO sync = siteService.syncSeoSite(siteid);
+			if (sync.getResult() != BaseVO.SUCCESS) {
+				vo = error("续费和扣费已完成，请勿重复续费。可在总后台的站点详情补同步。" + sync.getInfo());
+			}
+		}
 		ActionLogUtil.insertUpdateDatabase(request, "站点续费，给自己开通的站点续费时长", vo.toString());
 		return vo;
 	}
@@ -696,8 +703,8 @@ public class AgencyUserController extends BaseController {
 		mqBean.setType(MQBean.TYPE_STATE);
 		mqBean.setSimpleSite(new SimpleSite(site));
 		siteService.updateDomainServers(mqBean);
-		
-		return success();
+		BaseVO sync = siteService.syncSeoSite(siteid);
+		return sync.getResult() == BaseVO.SUCCESS ? success() : error("站点已冻结，" + sync.getInfo());
 	}
 	
 	/**
@@ -738,8 +745,8 @@ public class AgencyUserController extends BaseController {
 		mqBean.setType(MQBean.TYPE_STATE);
 		mqBean.setSimpleSite(new SimpleSite(site));
 		siteService.updateDomainServers(mqBean);
-		
-		return success();
+		BaseVO sync = siteService.syncSeoSite(siteid);
+		return sync.getResult() == BaseVO.SUCCESS ? success() : error("站点已解冻，" + sync.getInfo());
 	}
 	
 	

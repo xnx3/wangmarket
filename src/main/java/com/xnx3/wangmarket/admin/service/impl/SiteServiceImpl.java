@@ -129,10 +129,6 @@ public class SiteServiceImpl implements SiteService {
 				if (oldDomain.isEmpty() && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
 					return BaseVO.failure("站点编号与已有的绑定域名冲突，请管理员检查");
 				}
-				BaseVO aliasValidation = seoDomainBinding.validateAdditionalDomain(domain, siteId);
-				if (aliasValidation.getResult() != BaseVO.SUCCESS) {
-					return aliasValidation;
-				}
 				BaseVO configured = seoDomainBinding.bind(site, oldDomain, domain);
 				if (configured.getResult() != BaseVO.SUCCESS) {
 					return configured;
@@ -864,6 +860,10 @@ public class SiteServiceImpl implements SiteService {
 			site.setUserid(siteUserId);
 			site.setDomain(siteUserId+DateUtil.currentDate("mmss"));
 		}
+		// SEO 站点开通后由续费入口维护有效期，站点资料表单中省略的值不能清除有效期。
+		if (site.getId() <= 0 || PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
+			site.setExpiretime(s.getExpiretime());
+		}
 		
 		site.setAddress(s.getAddress());
 		site.setCompanyName(s.getCompanyName());
@@ -872,7 +872,6 @@ public class SiteServiceImpl implements SiteService {
 		site.setmShowBanner(s.getmShowBanner());
 		site.setPhone(s.getPhone());
 		site.setQq(StringUtil.filterXss(s.getQq()));
-		site.setExpiretime(s.getExpiretime());
 		
 		if(s.getClient() - Site.CLIENT_PC == 0){
 			//通用模版，电脑站
@@ -1384,6 +1383,16 @@ public class SiteServiceImpl implements SiteService {
 //		if(com.xnx3.wangmarket.domain.G.domainMNSUtil != null){
 //			com.xnx3.wangmarket.domain.G.domainMNSUtil.putMessage(com.xnx3.wangmarket.domain.G.mnsDomain_queueName, json.toString());
 //		}
+	}
+
+	@Override
+	public BaseVO syncSeoSite(int siteId) {
+		return seoDomainBinding.sync(siteId);
+	}
+
+	@Override
+	public String exportSeoSites() {
+		return seoDomainBinding.exportSites();
 	}
 	
 	
