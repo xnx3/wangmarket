@@ -52,13 +52,12 @@ public class UEditorActionEnter extends ActionEnter {
             }
             return syncUploadResponse(response, url -> {
                 FileUpload editorUpload = ConfigManager.getFileUpload();
-                if (!editorUpload.isStorage(LocalStorage.class)) {
+                if (!(editorUpload.getStorage() instanceof LocalStorage)) {
                     return url;
                 }
-                String path = storagePath(url, editorUpload.getDomain(),
-                        com.baidu.qikemi.packages.utils.SystemUtil.getProjectName());
-                // UEditor 1.4 的本地文件写到 ConfigManager 的根目录下。
-                String localRoot = new File(getConfigRoot()).getPath() + File.separator;
+                // UEditor 1.5 通过 FileUpload 保存附件，文件根目录与编辑器配置目录可以不同。
+                String path = storagePath(url, editorUpload.getDomain());
+                String localRoot = ((LocalStorage) editorUpload.getStorage()).getLocalFilePath();
                 return SeparatedSitePublisher.syncUploadedNewsAttachment(site.getId(), path, url, localRoot, attachment);
             });
         }
@@ -131,13 +130,12 @@ public class UEditorActionEnter extends ActionEnter {
         return rootPath;
     }
 
-    /** 按 UEditor 的拼接方式去掉附件域名和项目名，由同步入口校验剩余的站点路径。 */
-    static String storagePath(String url, String domain, String projectName) {
-        if (url == null) {
+    /** FileUpload 直接将附件域名与存储路径拼接，域名配置本身可包含项目目录。 */
+    static String storagePath(String url, String domain) {
+        if (url == null || domain == null) {
             return null;
         }
-        String prefix = domain + projectName;
-        return url.startsWith(prefix) ? url.substring(prefix.length()) : null;
+        return url.startsWith(domain) ? url.substring(domain.length()) : null;
     }
 
     /** 保留原始文件名、类型及大小。同步失败时去掉本地地址，避免编辑器将其写入正文。 */

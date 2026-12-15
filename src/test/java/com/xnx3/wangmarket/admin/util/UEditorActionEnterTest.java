@@ -58,10 +58,11 @@ public class UEditorActionEnterTest {
 
     @Test
     public void stripsTheExactPrefixAlreadyAddedByTheLocalUploader() {
-        assertEquals(PATH, UEditorActionEnter.storagePath(DOMAIN + PATH, DOMAIN, ""));
-        assertEquals(PATH, UEditorActionEnter.storagePath(DOMAIN + "cdn/" + PATH, DOMAIN + "cdn/", ""));
-        assertEquals(PATH, UEditorActionEnter.storagePath(DOMAIN + "wangmarket" + PATH, DOMAIN, "wangmarket"));
-        assertNull(UEditorActionEnter.storagePath("http://other.test/" + PATH, DOMAIN, ""));
+        assertEquals(PATH, UEditorActionEnter.storagePath(DOMAIN + PATH, DOMAIN));
+        assertEquals(PATH, UEditorActionEnter.storagePath(DOMAIN + "cdn/" + PATH, DOMAIN + "cdn/"));
+        assertEquals(PATH, UEditorActionEnter.storagePath(DOMAIN + "wangmarket/" + PATH, DOMAIN + "wangmarket/"));
+        assertNull(UEditorActionEnter.storagePath("http://other.test/" + PATH, DOMAIN));
+        assertNull(UEditorActionEnter.storagePath(DOMAIN + PATH, null));
     }
 
     @Test
