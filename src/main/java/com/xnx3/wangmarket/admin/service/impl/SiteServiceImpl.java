@@ -90,14 +90,19 @@ public class SiteServiceImpl implements SiteService {
 	}
 
 	@Override
-	public synchronized SiteVO updateBindDomain(int siteId, String bindDomain) {
+	public SiteVO updateBindDomain(int siteId, String bindDomain) {
+		return updateBindDomain(siteId, bindDomain, null);
+	}
+
+	@Override
+	public synchronized SiteVO updateBindDomain(int siteId, String bindDomain, String confirmedDomain) {
 		Site site = siteId > 0 ? sqlDAO.findById(Site.class, siteId) : null;
 		SiteVO result = new SiteVO();
 		if (site == null) {
 			result.setBaseVO(BaseVO.FAILURE, "当前站点不存在，请重新登录");
 			return result;
 		}
-		BaseVO saved = saveWithBindDomain(site, bindDomain);
+		BaseVO saved = saveWithBindDomain(site, bindDomain, confirmedDomain);
 		result.setBaseVO(saved.getResult(), saved.getInfo());
 		if (saved.getResult() == BaseVO.SUCCESS) {
 			result.setSite(site);
@@ -105,8 +110,8 @@ public class SiteServiceImpl implements SiteService {
 		return result;
 	}
 
-	/** 两个站点保存入口共用域名校验。SEO 绑定和换绑均在发布机配置成功后保存。 */
-	private synchronized BaseVO saveWithBindDomain(Site site, String requestedDomain) {
+	/** 两个站点保存入口共用域名校验。SEO 绑定、换绑和解绑均在发布机确认成功后保存。 */
+	private synchronized BaseVO saveWithBindDomain(Site site, String requestedDomain, String confirmedDomain) {
 		String domain = DomainUtil.normalizeBindDomain(requestedDomain);
 		if (domain == null) {
 			return BaseVO.failure("域名格式不正确");
@@ -123,13 +128,13 @@ public class SiteServiceImpl implements SiteService {
 			}
 			synchronized (SeparatedSitePublisher.siteLock(siteId)) {
 				// 远端改名与保存共用站点锁，附件同步和文章清理读取改名后的最新域名。
-				if (domain.isEmpty()) {
-					return BaseVO.failure("SEO 分离发布站点暂不支持解除已绑定的域名");
-				}
-				if (oldDomain.isEmpty() && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
+				// 解绑暂存目录和首次绑定恢复目录都会使用站点编号。
+				if ((oldDomain.isEmpty() || domain.isEmpty()) && SeparatedSitePublisher.isBoundNumericDomain(siteId)) {
 					return BaseVO.failure("站点编号与已有的绑定域名冲突，请管理员检查");
 				}
-				BaseVO configured = seoDomainBinding.bind(site, oldDomain, domain);
+				BaseVO configured = domain.isEmpty()
+						? SeoDomainBinding.unbind(siteId, oldDomain, confirmedDomain, SeparatedSitePublisher::runRemoteCommand)
+						: seoDomainBinding.bind(site, oldDomain, domain);
 				if (configured.getResult() != BaseVO.SUCCESS) {
 					return configured;
 				}
@@ -929,7 +934,8 @@ public class SiteServiceImpl implements SiteService {
 			site.setAboutUsCid(0);
 		}
 		
-		BaseVO bindDomainVO = saveWithBindDomain(site, s.getBindDomain());
+		// 站点资料表单没有解绑确认，不能通过清空输入框撤下 SEO 站点。
+		BaseVO bindDomainVO = saveWithBindDomain(site, s.getBindDomain(), null);
 		if(bindDomainVO.getResult() != BaseVO.SUCCESS){
 			baseVO.setBaseVO(BaseVO.FAILURE, bindDomainVO.getInfo());
 			return baseVO;

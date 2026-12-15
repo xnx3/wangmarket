@@ -194,8 +194,9 @@ public class SiteController extends BaseController {
 	@RequestMapping(value="updateBindDomain${url.suffix}", method = RequestMethod.POST)
 	@ResponseBody
 	public BaseVO updateBindDomain(Model model,HttpServletRequest request,
-			@RequestParam(value = "bindDomain", required = false , defaultValue="") String bindDomain){
-		SiteVO result = siteService.updateBindDomain(getSiteId(), bindDomain);
+			@RequestParam(value = "bindDomain", required = false, defaultValue = "") String bindDomain,
+			@RequestParam(value = "confirmedDomain", required = false) String confirmedDomain){
+		SiteVO result = siteService.updateBindDomain(getSiteId(), bindDomain, confirmedDomain);
 		if(result.getResult() != BaseVO.SUCCESS){
 			return error(result.getInfo());
 		}
@@ -835,7 +836,10 @@ public class SiteController extends BaseController {
 	@RequestMapping("popupBindDomain${url.suffix}")
 	public String popupBindDomain(Model model,HttpServletRequest request){
 		model.addAttribute("user", getUser());
-		model.addAttribute("site", getSite());
+		// 其他会话可能已换绑或切换发布方式，按数据库当前记录显示确认信息。
+		Site site = sqlService.findById(Site.class, getSiteId());
+		model.addAttribute("site", site);
+		model.addAttribute("seoPublish", PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO);
 		
 		//在v5.5增加的这个设置，跟随 oem 插件增加的
 		String bindDomainDemo = SystemUtil.get("BIND_DOMAIN_DEMO");

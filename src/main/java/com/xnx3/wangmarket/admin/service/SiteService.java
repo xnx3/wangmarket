@@ -32,6 +32,9 @@ public interface SiteService {
 
 	/** 更新当前站点的绑定域名，成功时返回保存后的站点。 */
 	public SiteVO updateBindDomain(int siteId, String bindDomain);
+
+	/** SEO 解绑时，confirmedDomain 为用户在弹窗中明确确认的原主域名。 */
+	public SiteVO updateBindDomain(int siteId, String bindDomain, String confirmedDomain);
 	
 	
 	/**
