@@ -926,14 +926,18 @@ public class TemplateController extends BaseController {
 				| IllegalArgumentException | InvocationTargetException e) {
 			e.printStackTrace();
 			ConsoleUtil.error("生成整站时，插件 finish 接口的实现失败，但当前网站已正常生成成功！插件异常："+e.getMessage());
-			if(seoPublish){
-				return error(publishPluginFailureMessage(e));
-			}
+			return publishPluginFailure(seoPublish, e);
 		}
 		
 		return success(vo.getInfo());
 	}
 	
+	/** 页面已发布。为兼容管理 API，仅 SEO 返回失败，普通和自定义发布在成功结果中提示插件异常。 */
+	BaseVO publishPluginFailure(boolean seoPublish, Exception exception) {
+		String message = publishPluginFailureMessage(exception);
+		return seoPublish ? error(message) : success(message);
+	}
+
 	/** 页面已经部署，提示管理员检查发布后插件的具体失败原因。 */
 	static String publishPluginFailureMessage(Exception exception) {
 		// 反射调用会包装插件异常，读取被包装的异常才能取得补传失败的原因。
