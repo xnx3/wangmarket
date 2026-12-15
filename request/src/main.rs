@@ -31,9 +31,17 @@ struct Binding {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Unbinding {
+    id: u32,
+    domain: String,
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     Bind { binding: Binding },
+    Unbind { binding: Unbinding },
     Sync { site: Site },
     Import { sites: Vec<Site> },
 }
@@ -51,7 +59,7 @@ fn main() {
             .and_then(|runtime| runtime.block_on(serve())),
         [group, operation] if group == "site" => manage(operation),
         _ => Err(io::Error::other(
-            "用法：site-request serve | site bind | site sync | site import",
+            "用法：site-request serve | site bind | site unbind | site sync | site import",
         )),
     };
     if let Err(error) = result {
@@ -75,6 +83,9 @@ fn manage(operation: &str) -> io::Result<()> {
     let input = read_control(std::io::stdin().lock())?;
     let command = match operation {
         "bind" => Command::Bind {
+            binding: serde_json::from_slice(&input)?,
+        },
+        "unbind" => Command::Unbind {
             binding: serde_json::from_slice(&input)?,
         },
         "sync" => Command::Sync {
@@ -219,6 +230,7 @@ async fn handle_control(socket: &mut UnixStream, sites: Arc<Sites>) -> io::Resul
     let command = serde_json::from_slice(&bytes)?;
     tokio::task::spawn_blocking(move || match command {
         Command::Bind { binding } => sites.bind(binding.site, binding.previous.as_deref()),
+        Command::Unbind { binding } => sites.unbind(binding.id, &binding.domain),
         Command::Sync { site } => sites.apply(vec![site]),
         Command::Import { sites: records } => sites.apply(records),
     })

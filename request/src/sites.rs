@@ -217,6 +217,50 @@ impl Sites {
         Ok(())
     }
 
+    /// 解绑只撤下访问记录。按站点 ID 暂存整个目录，再次绑定时由 bind 恢复。
+    pub fn unbind(&self, id: u32, domain: &str) -> io::Result<()> {
+        let _update = self.update.lock().unwrap();
+        let domain = normalize_domain(domain).ok_or_else(|| invalid("主域名格式不正确"))?;
+        let name = id.to_string();
+        let target = self.root.join(&name);
+        let mut remaining = self.registry.read().unwrap().sites.clone();
+        let Some(site) = remaining.remove(&id) else {
+            // 发布机已成功、后台未收到回执时，重试只确认暂存目录，避免触碰已转给其他站点的域名。
+            return if id > 0 && directory_exists(&target)? {
+                Ok(())
+            } else {
+                Err(invalid("未找到对应的站点绑定记录"))
+            };
+        };
+        if site.domain != domain {
+            return Err(invalid("站点当前主域名已变更，请重新读取后重试"));
+        }
+        let next = Registry::from_sites(remaining.values().map(|site| (**site).clone()).collect())?;
+        let _source_lock = self.lock_directory(&domain)?;
+        let _target_lock = self.lock_directory(&name)?;
+        let source = self.root.join(&domain);
+        if directory_exists(&target)? {
+            if directory_exists(&source)? {
+                return Err(invalid("站点 ID 目录已存在，无法暂存当前站点"));
+            }
+            // 上次改名后服务中断，磁盘仍是旧记录时，只需完成状态保存。
+            return self.save(next);
+        }
+        if !directory_exists(&source)? {
+            return Err(invalid("原域名目录不存在"));
+        }
+        fs::rename(&source, &target)?;
+        if let Err(error) = self.save(next) {
+            if let Err(rollback) = fs::rename(&target, &source) {
+                return Err(io::Error::other(format!(
+                    "站点解绑失败：{error}。恢复目录失败：{rollback}"
+                )));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn lock_directory(&self, name: &str) -> io::Result<File> {
         let path = self.root.join(format!(".{name}.publish.lock"));
         let lock = match OpenOptions::new()
@@ -340,6 +384,31 @@ mod tests {
     }
 
     #[test]
+    fn unbind_checks_current_owner_and_preserves_existing_directories() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let sites = Sites::load(root.join("sites.json"), root.into())?;
+        sites.bind(site(42, "example.com", &["www.example.com"]), None)?;
+        sites.bind(site(43, "other.example", &[]), None)?;
+        assert!(sites.unbind(43, "example.com").is_err());
+        assert!(sites.unbind(42, "www.example.com").is_err());
+        let lock = sites.lock_directory("example.com")?;
+        assert!(sites.unbind(42, "example.com").is_err());
+        drop(lock);
+        fs::create_dir(root.join("42"))?;
+        assert!(sites.unbind(42, "example.com").is_err());
+        assert!(root.join("example.com").is_dir());
+        assert_eq!(sites.lookup("www.example.com").unwrap().id, 42);
+        fs::remove_dir(root.join("42"))?;
+        sites.unbind(42, "example.com")?;
+        sites.unbind(42, "example.com")?;
+        assert_eq!(sites.lookup("other.example").unwrap().id, 43);
+        sites.bind(site(42, "example.com", &[]), None)?;
+        assert!(root.join("example.com").is_dir());
+        Ok(())
+    }
+
+    #[test]
     fn conflicting_domain_and_failed_persistence_keep_current_state() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("sites.json");
@@ -349,6 +418,10 @@ mod tests {
         assert_eq!(sites.lookup("www.example.com").unwrap().id, 1);
         std::fs::remove_file(&path)?;
         std::fs::create_dir(path)?;
+        assert!(sites.unbind(1, "example.com").is_err());
+        assert!(temp.path().join("example.com").is_dir());
+        assert!(!temp.path().join("1").exists());
+        assert_eq!(sites.lookup("www.example.com").unwrap().id, 1);
         assert!(sites
             .bind(site(1, "example.org", &[]), Some("example.com"))
             .is_err());

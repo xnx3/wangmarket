@@ -23,6 +23,7 @@
 | 命令 | 输入 | 用途 |
 | --- | --- | --- |
 | `site bind` | `{"site": {…}, "previous": null}` | 首次绑定。换绑时 `previous` 填原主域名 |
+| `site unbind` | `{"id":42,"domain":"example.com"}` | 核对当前主域名，撤下主域名及附加域名，整站目录暂存至 `/mnt/web/42/`，重新绑定时恢复 |
 | `site sync` | `{"id":42,"domain":"example.com","aliases":["www.example.com"],"frozen":false,"expires_at":0}` | 更新已建目录的站点访问记录 |
 | `site import` | 由站点记录组成的 JSON 数组 | 批量迁移，按站点 ID 更新 |
 

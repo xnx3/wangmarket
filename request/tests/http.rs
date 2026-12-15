@@ -182,6 +182,22 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     record["frozen"] = json!(false);
     update("sync", record.clone())?;
     assert!(request("www.example.com", "/fileupload/photo.png", "")?.ends_with("photo"));
+    // 解绑撤下全部域名。重启后仍不可访问，换一个主域名重新绑定即可取回原文件。
+    update("unbind", json!({"id": 42, "domain": "new.example.com"}))?;
+    for host in ["new.example.com", "www.example.com"] {
+        assert!(request(host, "/", "")?.ends_with("网站不存在"));
+    }
+    assert_eq!(fs::read(root.join("42/fileupload/photo.png"))?, b"photo");
+    drop(_restarted);
+    let _unbound = start()?;
+    assert!(request("new.example.com", "/", "")?.ends_with("网站不存在"));
+    assert!(request("www.example.com", "/", "")?.ends_with("网站不存在"));
+    record["domain"] = json!("rebound.example.com");
+    update("bind", json!({"site": record, "previous": null}))?;
+    assert!(request("rebound.example.com", "/", "")?.ends_with("site home"));
+    assert!(request("www.example.com", "/fileupload/photo.png", "")?.ends_with("photo"));
+    assert!(!root.join("42").exists());
+
     record["aliases"] = json!([]);
     update("sync", record)?;
     assert!(request("www.example.com", "/", "")?.ends_with("网站不存在"));
