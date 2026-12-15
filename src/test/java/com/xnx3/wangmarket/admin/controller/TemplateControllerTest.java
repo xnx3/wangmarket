@@ -7,7 +7,31 @@ import java.lang.reflect.InvocationTargetException;
 import org.junit.Test;
 import org.springframework.web.util.HtmlUtils;
 
+import com.xnx3.j2ee.vo.BaseVO;
+
 public class TemplateControllerTest {
+	@Test
+	public void ordinaryAndCustomPublishingReportPluginFailureWithoutChangingSuccessStatus() {
+		InvocationTargetException failure = new InvocationTargetException(
+				new IllegalStateException("sitemap.xml 写出失败：权限不足"));
+
+		BaseVO result = new TemplateController().publishPluginFailure(false, failure);
+
+		assertEquals(BaseVO.SUCCESS, result.getResult());
+		assertEquals("页面已发布，发布后插件执行失败：sitemap.xml 写出失败：权限不足", result.getInfo());
+	}
+
+	@Test
+	public void seoPublishingStillReturnsFailureWhenThePluginFails() {
+		InvocationTargetException failure = new InvocationTargetException(
+				new IllegalStateException("sitemap.xml 补传失败"));
+
+		BaseVO result = new TemplateController().publishPluginFailure(true, failure);
+
+		assertEquals(BaseVO.FAILURE, result.getResult());
+		assertEquals("页面已发布，发布后插件执行失败：sitemap.xml 补传失败", result.getInfo());
+	}
+
 	@Test
 	public void reportsTheOriginalPluginFailureAfterPublishing() {
 		String reason = "页面“sitemap.xml”写出失败：补传 sitemap.xml 尝试 3 次后失败：连接中断";
