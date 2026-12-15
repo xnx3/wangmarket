@@ -220,6 +220,17 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
+	public void syncsUploadsFromTomcatFileUrlPath() throws IOException {
+		String path = "site/14/news/20261212/photo.png";
+		Path source = writeNewsImage(path);
+		// Windows 上从 Tomcat 的文件 URL 取出的路径以 /C:/ 等开头，需与本地存储读取同一文件。
+		String root = workspace.getRoot().toURI().getPath();
+		String url = SeparatedSitePublisher.syncUploadedAttachment(attachmentSite(), root, path, AttachmentType.IMAGE,
+				(file, siteRoot, relativePath) -> assertEquals(source, file));
+		assertEquals("http://example.com/fileupload/news/20261212/photo.png", url);
+	}
+
+	@Test
 	public void publishesEachSiteImageInItsOwnDirectory() throws IOException {
 		for (String name : new String[] {"templateimage/logo.png", "carousel/banner.png",
 				"column_icon/icon.png", "images/qr.jpg"}) {

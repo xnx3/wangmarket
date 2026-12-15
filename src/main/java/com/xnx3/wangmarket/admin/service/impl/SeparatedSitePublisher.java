@@ -10,7 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.UUID;
@@ -454,7 +453,8 @@ public final class SeparatedSitePublisher {
 			throw new IOException("上传结果不在当前站点对应的附件目录内");
 		}
 		SitePageUtil.checkLocalPath(localRoot, storagePath);
-		Path source = Paths.get(localRoot).resolve(storagePath);
+		// 与 LocalStorage 写入和 checkLocalPath 校验使用相同的路径，兼容 Windows Tomcat 返回的 /C:/ 根目录。
+		Path source = new File(localRoot + storagePath).toPath();
 		if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("本地上传结果不是可读取的普通文件");
 		}
