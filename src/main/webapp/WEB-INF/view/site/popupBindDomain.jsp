@@ -41,7 +41,7 @@ li{
 	<div style="color:gray; padding-bottom: 5px; font-size:14px;">
 		提示：
 		<br/>&nbsp;1. 中文域名无法绑定
-		<br/>&nbsp;2. 如果您想解除域名绑定，可<a href="javascript:bindDomain('${site.bindDomain }','');" style="padding:2px; cursor:pointer; color: blue; text-decoration: underline;">点击此处取消绑定</a>
+		<br/>&nbsp;2. 如果您想解除域名绑定，可<a href="javascript:bindDomain('');" style="padding:2px; cursor:pointer; color: blue; text-decoration: underline;">点击此处取消绑定</a>
 	</div>
 </div>
 
@@ -61,17 +61,12 @@ function submitButton(){
 		return;
 	}
 	
-	var oldDomain = '${site.bindDomain }';
-	var newDomain = document.getElementById('domain').value;
-	bindDomain(oldDomain, newDomain);
+	bindDomain(document.getElementById('domain').value);
 }
 
-/** v4.4
- * 绑定域名、解绑域名
- * oldDomain 之前使用的域名
- * newDomain 要绑定的域名。 若为空字符串，则是解除绑定
- */
-function bindDomain(oldDomain,newDomain){
+function bindDomain(newDomain){
+	// 用户可能先改了输入框再点击解绑，确认时必须使用打开窗口时的主域名。
+	var oldDomain = document.getElementById('domain').defaultValue;
 	if(oldDomain == newDomain){
 		if(oldDomain == ''){
 			//还未绑定域名时，点击的取消绑定
@@ -81,12 +76,34 @@ function bindDomain(oldDomain,newDomain){
 		}
 		return;
 	}
+	if(newDomain === '' && '${seoPublish}' === 'true'){
+		var dialog = parent.layer || layer;
+		var domain = $('<span>').text(oldDomain).html();
+		dialog.confirm('解绑后，主域名 <b>' + domain + '</b> 和所有附加域名将立即停止访问本网站。'
+			+ '<br>重新绑定前，无法生成整站或上传图片、附件。'
+			+ '<br>已发布的页面、附件和附加域名设置会保留。换用新域名后，含原域名的链接可能失效。', {
+			title: '确认解除主域名绑定？',
+			btn: ['确认解绑', '取消']
+		}, function(index){
+			dialog.close(index);
+			saveDomain('', oldDomain);
+		});
+		return;
+	}
+	saveDomain(newDomain);
+}
+
+function saveDomain(newDomain, confirmedDomain){
 	if(newDomain.length == 0){
 		msg.loading("解绑中");
 	}else{
 		msg.loading("绑定中");
 	}
-	$.post("/sites/updateBindDomain.do?bindDomain="+newDomain, function(data){
+	var params = {bindDomain: newDomain};
+	if(confirmedDomain){
+		params.confirmedDomain = confirmedDomain;
+	}
+	$.post("/sites/updateBindDomain.do", params, function(data){
 		msg.close();
 		if(data.result == '1'){
 			if(newDomain.length == 0){
