@@ -73,6 +73,18 @@ public class SeoDomainBinding {
 		return send("bind", payload.toString(), "配置 SEO 发布机域名 " + domain, remote);
 	}
 
+	/** 只有用户确认的主域名仍属于当前站点时才解绑。附加域名配置留在后台，重绑时随站点一起恢复。 */
+	static BaseVO unbind(int siteId, String oldDomain, String confirmedDomain, RemoteCommand remote) {
+		String domain = DomainUtil.normalizeBindDomain(oldDomain);
+		if (siteId <= 0 || domain == null || domain.isEmpty() || !domain.equals(DomainUtil.normalizeBindDomain(confirmedDomain))) {
+			return BaseVO.failure("请在绑定域名窗口核对当前主域名并确认解绑");
+		}
+		JSONObject payload = new JSONObject();
+		payload.put("id", siteId);
+		payload.put("domain", domain);
+		return send("unbind", payload.toString(), "解除 SEO 发布机域名 " + domain, remote);
+	}
+
 	/** 从数据库重读完整记录。冻结、续期和域名变更共用站点锁，避免较早通知覆盖新状态。 */
 	public BaseVO sync(int siteId) {
 		if (siteId <= 0 || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {

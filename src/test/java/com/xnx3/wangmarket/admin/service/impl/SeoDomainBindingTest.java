@@ -86,6 +86,33 @@ public class SeoDomainBindingTest {
 	}
 
 	@Test
+	public void unbindRequiresExplicitConfirmationOfTheCurrentPrimaryDomain() {
+		for (String confirmed : new String[] {null, "", " ", "previous.example"}) {
+			BaseVO result = SeoDomainBinding.unbind(42, "current.example", confirmed, (command, step, input) -> {
+				fail("未确认或主域名已变更时不能调用发布机");
+			});
+			assertEquals(BaseVO.FAILURE, result.getResult());
+		}
+	}
+
+	@Test
+	public void unbindSendsCurrentSiteAndDomainAndReportsRemoteFailure() {
+		BaseVO result = SeoDomainBinding.unbind(42, " Current.example ", "current.example", (command, step, input) -> {
+			assertEquals("/mnt/wangmarket/site-request site unbind", command);
+			JSONObject payload = JSONObject.fromObject(new String(input, StandardCharsets.UTF_8));
+			assertEquals(42, payload.getInt("id"));
+			assertEquals("current.example", payload.getString("domain"));
+		});
+		assertEquals(BaseVO.SUCCESS, result.getResult());
+
+		BaseVO failure = SeoDomainBinding.unbind(42, "current.example", "current.example", (command, step, input) -> {
+			throw new IOException("站点目录正在发布");
+		});
+		assertEquals(BaseVO.FAILURE, failure.getResult());
+		assertTrue(failure.getInfo().contains("站点目录正在发布"));
+	}
+
+	@Test
 	public void optionalPluginTableProtectsDomainsAlreadyAssignedToOtherSites() {
 		SingleConnectionDataSource database = new SingleConnectionDataSource("jdbc:sqlite::memory:", true);
 		try {
