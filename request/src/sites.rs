@@ -409,6 +409,41 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_alias_in_an_import_leaves_both_sites_unchanged() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let state = root.join("sites.json");
+        let sites = Sites::load(state.clone(), root.into())?;
+        let first = site(42, "first.example", &["www.first.example"]);
+        let second = site(43, "second.example", &["www.second.example"]);
+        sites.bind(first.clone(), None)?;
+        sites.bind(second.clone(), None)?;
+
+        // 一次导入中的冻结变更和冲突别名不能只生效一半。
+        let mut frozen = first.clone();
+        frozen.frozen = true;
+        let conflict = site(second.id, &second.domain, &["WWW.First.Example."]);
+        assert!(sites.apply(vec![frozen.clone(), conflict]).is_err());
+        let restarted = Sites::load(state, root.into())?;
+        for registry in [&sites, &restarted] {
+            assert_eq!(
+                registry.lookup("www.first.example").as_deref(),
+                Some(&first)
+            );
+            assert_eq!(
+                registry.lookup("www.second.example").as_deref(),
+                Some(&second)
+            );
+        }
+
+        // 随后仍可正常保存冻结状态，另一个站点的域名及状态不受影响。
+        sites.apply(vec![frozen.clone()])?;
+        assert_eq!(sites.lookup("www.first.example").as_deref(), Some(&frozen));
+        assert_eq!(sites.lookup("www.second.example").as_deref(), Some(&second));
+        Ok(())
+    }
+
+    #[test]
     fn conflicting_domain_and_failed_persistence_keep_current_state() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("sites.json");
