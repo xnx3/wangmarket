@@ -25,9 +25,13 @@ import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.SftpException;
 import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.j2ee.vo.UploadFileVO;
+import com.xnx3.wangmarket.admin.cache.TemplateCMS;
 import com.xnx3.wangmarket.admin.cache.generateSite.GenerateHtmlInterface;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher.AttachmentType;
+
+import cn.zvo.fileupload.framework.springboot.FileUpload;
+import cn.zvo.fileupload.framework.springboot.FileUploadUtil;
 
 public class SeparatedSitePublisherTest {
 	@Rule
@@ -119,16 +123,28 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
-	public void reportsTheLastUploadFailureAfterThreeAttempts() {
+	public void sitemapWriteThroughTemplateReportsTheLastFailureAfterThreeAttempts() {
 		AtomicInteger attempts = new AtomicInteger();
-		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com", (content, path) -> {
-			throw new IOException("传输失败 " + attempts.incrementAndGet());
-		});
+		FileUpload original = FileUploadUtil.fileupload;
+		TemplateCMS template;
+		try {
+			FileUploadUtil.fileupload = new FileUpload();
+			template = new TemplateCMS(new Site(), false);
+		} finally {
+			FileUploadUtil.fileupload = original;
+		}
+		// 模拟整站发布后切换为远程写入器，沿用 sitemap 插件调用的写文件入口。
+		template.setGenerateHtmlInterface(SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com",
+				(content, path) -> {
+					assertEquals("/mnt/web/example.com/sitemap.xml", path);
+					throw new IOException("传输失败 " + attempts.incrementAndGet());
+				}));
 
-		BaseVO result = writer.putStringFile("<urlset/>", "sitemap.xml");
-		assertEquals(BaseVO.FAILURE, result.getResult());
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> template.putStringFile("<urlset/>", "sitemap.xml"));
 		assertEquals(3, attempts.get());
-		assertTrue(result.getInfo().contains("传输失败 3"));
+		assertTrue(failure.getMessage().contains("页面“sitemap.xml”写出失败"));
+		assertTrue(failure.getMessage().contains("传输失败 3"));
 	}
 
 	@Test
