@@ -217,6 +217,13 @@
 	         <scope>system</scope>  
 	    	  <systemPath>${project.basedir}/src/main/webapp/WEB-INF/lib/wm-3.29.jar</systemPath>  
 	    </dependency>
+	    <!-- 核心 JAR 与 WAR 共用 src/test 下的回归测试。 -->
+	    <dependency>
+	        <groupId>junit</groupId>
+	        <artifactId>junit</artifactId>
+	        <version>4.13.2</version>
+	        <scope>test</scope>
+	    </dependency>
    </dependencies>  
    
     <distributionManagement>
