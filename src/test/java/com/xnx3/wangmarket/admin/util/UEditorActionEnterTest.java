@@ -1,17 +1,34 @@
 package com.xnx3.wangmarket.admin.util;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 import org.json.JSONObject;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import com.baidu.ueditor.ConfigManager;
 import com.baidu.ueditor.define.ActionMap;
+import com.baidu.ueditor.upload.StorageManager;
 import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher.AttachmentType;
 
+import cn.zvo.fileupload.FileUpload;
+import cn.zvo.fileupload.storage.local.LocalStorage;
+import cn.zvo.fileupload.vo.UploadFileVO;
+
 public class UEditorActionEnterTest {
+    @Rule
+    public TemporaryFolder workspace = new TemporaryFolder();
+
     @Test
     public void choosesTheUploadTypeForActionsThatWriteAttachments() {
         assertEquals(AttachmentType.IMAGE, UEditorActionEnter.attachmentType(ActionMap.UPLOAD_IMAGE));
@@ -25,6 +42,33 @@ public class UEditorActionEnterTest {
 
     private static final String DOMAIN = "http://office.test/";
     private static final String PATH = "site/14/news/20261212/picture.png";
+
+    @Test
+    public void locatesEditorUploadInTheConfiguredAttachmentDirectory() throws IOException {
+        // 使用编辑器实际的上传入口，附件目录与编辑器配置文件所在的目录分开。
+        File root = workspace.newFolder("attachments");
+        LocalStorage storage = new LocalStorage();
+        storage.setLocalFilePath(root.getAbsolutePath() + File.separator);
+        FileUpload uploader = new FileUpload();
+        uploader.setStorage(storage);
+        uploader.setDomain(DOMAIN + "wangmarket/");
+        uploader.setAllowUploadSuffix("txt");
+
+        String path = "site/14/news/file/manual.txt";
+        byte[] content = "附件内容".getBytes(StandardCharsets.UTF_8);
+        FileUpload original = ConfigManager.fileupload;
+        try {
+            ConfigManager.setFileUpload(uploader);
+            UploadFileVO result = StorageManager.saveFileByInputStream(new ByteArrayInputStream(content), "/" + path);
+            assertEquals(UploadFileVO.SUCCESS, result.getResult());
+            assertEquals(uploader.getDomain() + path, result.getUrl());
+            String relativePath = UEditorActionEnter.storagePath(result.getUrl(), uploader.getDomain());
+            assertEquals(path, relativePath);
+            assertArrayEquals(content, Files.readAllBytes(root.toPath().resolve(relativePath)));
+        } finally {
+            ConfigManager.setFileUpload(original);
+        }
+    }
 
     @Test
     public void preservesEditorFieldsAndReturnsThePublicUrl() {
