@@ -1,5 +1,6 @@
 package com.xnx3.wangmarket.admin.controller;
 
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,10 +10,13 @@ import javax.servlet.http.HttpServletRequest;
 import org.apache.commons.configuration.ConfigurationException;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import com.jcraft.jsch.JSchException;
+import com.jcraft.jsch.SftpException;
 import com.xnx3.FileUtil;
 import com.xnx3.j2ee.Global;
 import com.xnx3.j2ee.util.ActionLogUtil;
@@ -22,6 +26,9 @@ import com.xnx3.j2ee.util.SystemUtil;
 import com.xnx3.j2ee.service.SqlService;
 import com.xnx3.j2ee.service.SystemService;
 import com.xnx3.j2ee.vo.BaseVO;
+import com.xnx3.wangmarket.admin.service.impl.SiteRequestInstaller;
+import com.xnx3.wangmarket.system.PublishConfig;
+import com.xnx3.wangmarket.system.PublishUtil;
 
 import cn.zvo.fileupload.framework.springboot.FileUpload;
 import cn.zvo.fileupload.framework.springboot.FileUploadUtil;
@@ -65,8 +72,77 @@ public class InstallController_ extends BaseController {
 	
 
 	
+	/** 先确定整套系统的默认发布方式，再选择图片等附件的存储方式。 */
+	@RequestMapping(value = "/deployment${url.suffix}", method = RequestMethod.GET)
+	public String deployment(HttpServletRequest request, Model model) {
+		if (!"true".equals(SystemUtil.get("IW_AUTO_INSTALL_USE"))) {
+			return error(model, jinzhianzhuang, "login.do");
+		}
+		model.addAttribute("localInstall", localInstall(request.getRemoteAddr(), request.getServerName()));
+		model.addAttribute("separated", PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO);
+		return "/install/deployment";
+	}
+
+	// 安装向导在登录前开放。SSH 凭据只在本机回环地址提交，避免由局域网匿名调用安装命令。
+	static boolean localInstall(String remote, String host) {
+		return ("127.0.0.1".equals(remote) || "::1".equals(remote) || "0:0:0:0:0:0:0:1".equals(remote))
+				&& ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host) || "[::1]".equals(host));
+	}
+
+	/** 与两个完成安装的入口互斥，避免等待远端安装时被其他窗口提前关闭向导。 */
+	@RequestMapping(value = "/deployment${url.suffix}", method = RequestMethod.POST, consumes = "application/json")
+	@ResponseBody
+	public synchronized BaseVO configureDeployment(HttpServletRequest request, @RequestBody Map<String, String> form) {
+		if (!"true".equals(SystemUtil.get("IW_AUTO_INSTALL_USE"))) {
+			return error(jinzhianzhuang);
+		}
+		String mode = form.get("mode");
+		boolean testOnly = "test".equals(form.get("action"));
+		if (!testOnly && !"install".equals(form.get("action"))) {
+			return error("请选择测试连接或安装");
+		}
+		if (!"combined".equals(mode) && !"separated".equals(mode)) {
+			return error("请选择部署方式");
+		}
+		// 远程浏览器可继续原有的同机安装流程，不能读写已配置的分离发布目标。
+		if (("separated".equals(mode) || PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO)
+				&& !localInstall(request.getRemoteAddr(), request.getServerName())) {
+			return error("请在运行管理后台的电脑上使用 127.0.0.1 配置分离部署");
+		}
+		PublishConfig config;
+		try {
+			if ("separated".equals(mode)) {
+				config = new PublishConfig(mode, form.get("host"), form.get("username"), form.get("password"));
+				String message = SiteRequestInstaller.prepare(config, testOnly);
+				if (testOnly) {
+					return BaseVO.success(message);
+				}
+			} else {
+				if (testOnly) {
+					return error("同机部署无需测试 SSH 连接");
+				}
+				config = new PublishConfig(mode, null, null, null);
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return error("安装已中断，请重新测试连接");
+		} catch (JSchException e) {
+			return error("SSH 连接失败，请检查服务器地址、22 端口、账号和密码");
+		} catch (SftpException e) {
+			return error("SFTP 上传失败，请检查服务器的 SFTP 支持和目录权限");
+		} catch (IOException e) {
+			return error(e.getMessage() == null ? "部署未完成，请检查下载和配置文件写入权限" : e.getMessage());
+		}
+		try {
+			config.save();
+			return success();
+		} catch (IOException e) {
+			return error("保存部署配置失败，请确认 application.properties 所在目录可写后重试");
+		}
+	}
+
 	/**
-	 * 第一步，选择存储方式，使用阿里云OSS，还是服务器磁盘存储
+	 * 第二步，选择附件存储方式。
 	 * @throws ConfigurationException 
 	 */
 	@RequestMapping("/selectAttachment${url.suffix}")
@@ -78,6 +154,7 @@ public class InstallController_ extends BaseController {
 		
 		model.addAttribute("AttachmentFile_MODE_LOCAL_FILE", AttachmentUtil.MODE_LOCAL_FILE);
 		model.addAttribute("AttachmentFile_MODE_ALIYUN_OSS", AttachmentUtil.MODE_ALIYUN_OSS);
+		model.addAttribute("separated", PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO);
 		return "/install/selectAttachment";
 	}
 	
@@ -195,7 +272,7 @@ public class InstallController_ extends BaseController {
 	 */
 	@RequestMapping(value="/domainSetSave${url.suffix}", method = RequestMethod.POST)
 	@ResponseBody
-	public BaseVO domainSetSave(HttpServletRequest request,
+	public synchronized BaseVO domainSetSave(HttpServletRequest request,
 			@RequestParam(value = "autoAssignDomain", required = false, defaultValue="") String autoAssignDomain
 			){
 		if(!SystemUtil.get("IW_AUTO_INSTALL_USE").equals("true")){
@@ -246,7 +323,7 @@ public class InstallController_ extends BaseController {
 	 * @param host 传入格式如 localhost:8080   这里也是在安装界面用js 的 window.location.host 获取到的值
 	 */
 	@RequestMapping("/setLocalDomain${url.suffix}")
-	public String setLocalDomain(HttpServletRequest request, Model model,
+	public synchronized String setLocalDomain(HttpServletRequest request, Model model,
 			@RequestParam(value = "host", required = false, defaultValue="") String host
 			){
 		if(!SystemUtil.get("IW_AUTO_INSTALL_USE").equals("true")){

@@ -85,7 +85,7 @@
 		
 		
 		<div style="padding-top:100px;; padding-bottom:110px; text-align:center;">
-			<a href="/install/selectAttachment.do" class="layui-btn layui-btn-primary" style="line-height: 0px;padding: 30px;font-size: 20px;">点击此处开始安装本系统</a>
+			<a href="/install/deployment.do" class="layui-btn layui-btn-primary" style="line-height: 0px;padding: 30px;font-size: 20px;">点击此处开始安装本系统</a>
 			<br/>
 			<div style="font-size:12px; padding-top:8px; ">
 				<span style="color: gray;">交流QQ群22群：740332119</span> &nbsp;&nbsp; <span style="color: gray;">作者微信：<span class="ignore">xnx3com</span></span>
