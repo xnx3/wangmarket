@@ -156,6 +156,15 @@
 		</plugins>
 
 		<resources>
+			<!-- 安装向导与手工部署共用访问服务定义。 -->
+			<resource>
+				<directory>request</directory>
+				<targetPath>META-INF/site-request</targetPath>
+				<includes>
+					<include>install.sh</include>
+					<include>site-request.service</include>
+				</includes>
+			</resource>
 			<!-- 打包时将jsp文件拷贝到META-INF目录下-->
 			<resource>
 				<!-- 指定resources插件处理哪个目录下的资源文件 -->
