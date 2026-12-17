@@ -10,8 +10,13 @@
 <%
 Object selectStorage = ApplicationPropertiesUtil.getProperty("wangmarket.install.selectStorage");
 if(selectStorage != null && selectStorage.toString().trim().equalsIgnoreCase("false")){
-	//不使用这个页面，那么直接跳转到下个域名设置页面
-	response.sendRedirect("/install/domainSet.do");
+	if (Boolean.TRUE.equals(request.getAttribute("separated"))) {
+		// 分离部署的后台可以使用本机地址，站点域名在各站点后台绑定。
+		%><script>location.replace("setLocalDomain.do?host=" + encodeURIComponent(location.host));</script><%
+	} else {
+		response.sendRedirect("/install/domainSet.do");
+	}
+	return;
 }
 %>
 	<style>
@@ -98,12 +103,18 @@ if(selectStorage != null && selectStorage.toString().trim().equalsIgnoreCase("fa
 			<!-- 这里的 onmouseenter 是为了避免下面的收费鼠标移开后，不变回来，所以这里又加了一个，如果下面的收费的霉变过来，鼠标移动过来后，收费的恢复回来 -->
 			<!-- setAttachmentMode.do?mode=${AttachmentFile_MODE_LOCAL_FILE} -->
 			<div class="selectItem" onclick="mianfeiban();">
+				<c:if test="${separated}">
+				<div class="title">默认-网站访问服务器存储</div>
+				<div class="intro">图片和附件上传后自动同步到网站访问服务器。请先为网站绑定主域名，再上传附件或生成整站。</div>
+				</c:if>
+				<c:if test="${!separated}">
 				<div class="title">默认-服务器本身存储</div>
 				<div class="intro">
 					使用服务器本身来存储网站中所上传的图片等附件资源。
 					<br/>
 					<b>如果你不是非常懂，想快速体验功能、或想快速完成安装使用，你选这个默认的就对了！</b>
 				</div>
+				</c:if>
 			</div>
 			
 			
@@ -165,6 +176,11 @@ if(selectStorage != null && selectStorage.toString().trim().equalsIgnoreCase("fa
 <script>
 
 function mianfeiban(){
+	<c:if test="${separated}">
+		// 管理端无需公网泛解析。沿用现有安装入口保存后台地址及关闭安装向导。
+		window.location.href = "setLocalDomain.do?host=" + encodeURIComponent(window.location.host);
+		return;
+	</c:if>
 	if(window.location.hostname.indexOf('localhost') > -1 || window.location.hostname.indexOf('127.0.0.1') > -1){
 		
 		layer.open({
