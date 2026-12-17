@@ -2,7 +2,6 @@ package com.xnx3.wangmarket.system;
 
 import org.springframework.stereotype.Component;
 
-import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
 import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
@@ -20,11 +19,16 @@ public final class PublishUtil {
 	/** 站点通过网站分离插件选择的自定义存储。 */
 	public static final int TYPE_CUSTOM = 3;
 
-	private static final String PROPERTY = "wangmarket.deployment.mode";
+	// 启动时读取一次。安装向导成功保存后整体切换，发布和附件上传无需重复读磁盘。
+	private static volatile PublishConfig config = PublishConfig.load();
 
-	// 安装配置只决定默认站点的发布方式。每个站点的自定义配置在发布时读取。
-	private static final int DEFAULT_PUBLISH_TYPE =
-			parseDefaultPublishType(ApplicationPropertiesUtil.getProperty(PROPERTY));
+	public static PublishConfig getConfig() {
+		return config;
+	}
+
+	static void activate(PublishConfig saved) {
+		config = saved;
+	}
 
 	/**
 	 * 站点显式选择的发布目标优先，其余站点由全局配置决定使用 Wangmarket 还是 SEO。
@@ -32,7 +36,7 @@ public final class PublishUtil {
 	 * @return {@link #TYPE_WANGMARKET}、{@link #TYPE_SEO} 或 {@link #TYPE_CUSTOM}
 	 */
 	public static int getPublishType(Site site) {
-		return getPublishType(site, DEFAULT_PUBLISH_TYPE);
+		return getPublishType(site, config.type);
 	}
 
 	static int getPublishType(Site site, int defaultPublishType) {
@@ -54,7 +58,7 @@ public final class PublishUtil {
 
 	/** 站点附件落盘前按数据库中的实际发布方式和域名校验，兼容其他会话刚完成绑定的情况。 */
 	public static String getAttachmentUploadError(Site site) {
-		if (site == null || site.getId() == null || DEFAULT_PUBLISH_TYPE != TYPE_SEO) {
+		if (site == null || site.getId() == null || config.type != TYPE_SEO) {
 			return null;
 		}
 		Site currentSite = SpringUtil.getSqlService().findById(Site.class, site.getId());
@@ -77,6 +81,6 @@ public final class PublishUtil {
 		if ("separated".equals(mode)) {
 			return TYPE_SEO;
 		}
-		throw new IllegalArgumentException(PROPERTY + " 只能设置为 combined 或 separated");
+		throw new IllegalArgumentException(PublishConfig.MODE + " 只能设置为 combined 或 separated");
 	}
 }

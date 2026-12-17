@@ -1,7 +1,6 @@
 package com.xnx3.wangmarket.admin.service.impl;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -34,7 +33,6 @@ import com.jcraft.jsch.SftpATTRS;
 import com.jcraft.jsch.SftpException;
 import com.xnx3.FileUtil;
 import com.xnx3.ZipUtil;
-import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
 import com.xnx3.j2ee.util.AttachmentUtil;
 import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.j2ee.vo.BaseVO;
@@ -44,6 +42,7 @@ import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.util.SitePageUtil;
 import com.xnx3.wangmarket.admin.vo.GenerateSiteVO;
+import com.xnx3.wangmarket.system.PublishConfig;
 import com.xnx3.wangmarket.system.PublishUtil;
 
 import cn.zvo.fileupload.StorageInterface;
@@ -58,7 +57,7 @@ public final class SeparatedSitePublisher {
 	// 兼容升级前已生成的页面，旧目录只用于首次绑定和文章清理。
 	static final String LEGACY_DRAFT_ROOT = "/mnt/wangmarket-drafts/";
 	private static final String ARCHIVE_NAME = "html.zip";
-	private static final int CONNECT_TIMEOUT = 15_000;
+	static final int CONNECT_TIMEOUT = 15_000;
 	private static final int COMMAND_TIMEOUT = 120_000;
 	private static final int FILE_UPLOAD_ATTEMPTS = 3;
 	private static final Object[] SITE_LOCKS = new Object[64];
@@ -209,16 +208,17 @@ public final class SeparatedSitePublisher {
 
 	/** 整站发布、域名绑定和公网文件操作共用公网机配置。 */
 	private static Session newSession() throws IOException, JSchException {
-		String host = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.host");
-		String username = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.username");
-		String password = ApplicationPropertiesUtil.getProperty("cloud.server.sftp.password");
-		if (host == null || host.trim().isEmpty() || username == null || username.trim().isEmpty()
-				|| password == null || password.isEmpty()) {
+		return newSession(PublishUtil.getConfig());
+	}
+
+	/** 安装向导使用待验证的配置，连接成功前不修改在用的 SSH 参数。 */
+	static Session newSession(PublishConfig config) throws IOException, JSchException {
+		if (config.host.isEmpty() || config.username.isEmpty() || config.password.isEmpty()) {
 			throw new IOException("请在 application.properties 中填写 cloud.server.sftp.host、"
 					+ "cloud.server.sftp.username 和 cloud.server.sftp.password");
 		}
-		Session session = new JSch().getSession(username.trim(), host.trim(), 22);
-		session.setPassword(password);
+		Session session = new JSch().getSession(config.username, config.host, 22);
+		session.setPassword(config.password);
 		session.setConfig("PreferredAuthentications", "password");
 		// 与现有 SEO 部署兼容，连接使用部署方填写的地址和账号密码。
 		session.setConfig("StrictHostKeyChecking", "no");
