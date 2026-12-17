@@ -614,17 +614,14 @@ public final class SeparatedSitePublisher {
 		run(session, command, step, null);
 	}
 
-	private static void run(Session session, String command, String step, byte[] input)
+	static String run(Session session, String command, String step, byte[] input)
 			throws JSchException, IOException, InterruptedException {
 		ChannelExec channel = (ChannelExec) session.openChannel("exec");
 		try {
-			// 保留有限的错误输出，供后台区分发布、域名冲突及发布机权限错误。
-			ByteArrayOutputStream error = new ByteArrayOutputStream() {
-				@Override
-				public synchronized void write(byte[] bytes, int offset, int length) {
-					super.write(bytes, offset, Math.min(length, 4_096 - count));
-				}
-			};
+			// 安装检查通过标准输出返回服务状态。两种输出均限制大小，防止远程命令大量输出。
+			ByteArrayOutputStream output = commandOutput();
+			ByteArrayOutputStream error = commandOutput();
+			channel.setOutputStream(output);
 			channel.setErrStream(error);
 			channel.setCommand(command);
 			if (input != null) {
@@ -643,9 +640,19 @@ public final class SeparatedSitePublisher {
 				throw new IOException(step + "失败，SSH 退出状态 " + channel.getExitStatus()
 						+ (detail.isEmpty() ? "" : "：" + detail));
 			}
+			return output.toString("UTF-8").trim();
 		} finally {
 			channel.disconnect();
 		}
+	}
+
+	private static ByteArrayOutputStream commandOutput() {
+		return new ByteArrayOutputStream() {
+			@Override
+			public synchronized void write(byte[] bytes, int offset, int length) {
+				super.write(bytes, offset, Math.min(length, 4_096 - count));
+			}
+		};
 	}
 
 	private static GenerateSiteVO failure(String message) {
