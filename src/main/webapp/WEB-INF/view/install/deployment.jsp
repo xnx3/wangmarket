@@ -36,7 +36,7 @@
 	</label>
 	<dl id="requirements" hidden>
 		<dt>操作系统</dt>
-		<dd>推荐 Ubuntu 24.04 LTS。CentOS 7.9 也已实测通过。<br>CentOS 7 已停止维护，CentOS 7.4 暂未验证。</dd>
+		<dd>推荐 Ubuntu 24.04 LTS，也支持 CentOS 7 系列（如 7.4、7.9）。<br>CentOS 7 已停止维护，请确保 yum 软件源可用。</dd>
 		<dt>参考配置</dt>
 		<dd>访问量较小的网站可选 0.5 核 CPU、0.5 GB 内存。</dd>
 		<dt>运行环境</dt>
