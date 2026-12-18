@@ -112,7 +112,8 @@ public class InstallController_ extends BaseController {
 		PublishConfig config;
 		try {
 			if ("separated".equals(mode)) {
-				config = new PublishConfig(mode, form.get("host"), form.get("username"), form.get("password"));
+				config = new PublishConfig(mode, form.get("host"), form.get("port"),
+						form.get("username"), form.get("password"));
 				String message = SiteRequestInstaller.prepare(config, testOnly);
 				if (testOnly) {
 					return BaseVO.success(message);
@@ -127,7 +128,7 @@ public class InstallController_ extends BaseController {
 			Thread.currentThread().interrupt();
 			return error("安装已中断，请重新测试连接");
 		} catch (JSchException e) {
-			return error("SSH 连接失败，请检查服务器地址、22 端口、账号和密码");
+			return error("SSH 连接失败，请检查服务器地址、SSH 登录端口号、账号和密码");
 		} catch (SftpException e) {
 			return error("SFTP 上传失败，请检查服务器的 SFTP 支持和目录权限");
 		} catch (IOException e) {
