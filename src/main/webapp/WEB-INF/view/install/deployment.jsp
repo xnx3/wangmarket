@@ -36,16 +36,15 @@
 	</label>
 	<dl id="requirements" hidden>
 		<dt>操作系统</dt>
-		<dd>推荐 Ubuntu 24.04 LTS，也支持 CentOS 7 系列（如 7.4、7.9）。<br>CentOS 7 已停止维护，请确保 yum 软件源可用。</dd>
+		<dd>Ubuntu 22、24、26 、CentOS7系列(如7.4、7.6、7.9等)</dd>
 		<dt>参考配置</dt>
-		<dd>访问量较小的网站可选 0.5 核 CPU、0.5 GB 内存。</dd>
+		<dd>0.5 核 CPU、0.5 GB 内存</dd>
 		<dt>运行环境</dt>
-		<dd>Linux x86_64，使用 systemd，系统软件源可用。</dd>
-		<dt>首次安装</dt>
-		<dd>请使用 root 账号和密码通过 SSH（22 端口）登录。<br>请开放网站访问端口 80，并确保该端口空闲。</dd>
+		<dd>干净的系统不要安装其他杂七杂八环境的</dd>
 	</dl>
 	<fieldset id="server" hidden disabled>
 		<label>公网服务器 IP<input class="layui-input" name="host" placeholder="例如 203.0.113.10" autocomplete="off" required></label>
+		<label>SSH 登录端口号<input class="layui-input" name="port" type="number" value="22" min="1" max="65535" step="1" required></label>
 		<label>SSH 登录账号<input class="layui-input" name="username" autocomplete="off" required></label>
 		<label>SSH 登录密码<input class="layui-input" name="password" type="password" autocomplete="off" required></label>
 	</fieldset>
