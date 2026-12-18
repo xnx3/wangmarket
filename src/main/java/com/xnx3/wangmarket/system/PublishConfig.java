@@ -17,17 +17,25 @@ import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
 public final class PublishConfig {
 	static final String MODE = "wangmarket.deployment.mode";
 	private static final String HOST = "cloud.server.sftp.host";
+	private static final String PORT = "cloud.server.sftp.port";
 	private static final String USER = "cloud.server.sftp.username";
 	private static final String PASSWORD = "cloud.server.sftp.password";
 
 	public final int type;
 	public final String host;
+	private final String port;
 	public final String username;
 	public final String password;
 
 	public PublishConfig(String mode, String host, String username, String password) {
+		this(mode, host, null, username, password);
+	}
+
+	public PublishConfig(String mode, String host, String port, String username, String password) {
 		this.type = PublishUtil.parseDefaultPublishType(mode);
 		this.host = host == null ? "" : host.trim();
+		// 旧配置和旧版安装向导没有端口字段，沿用 SSH 默认端口。
+		this.port = port == null ? "22" : port.trim();
 		this.username = username == null ? "" : username.trim();
 		// 密码允许包含首尾空格、反斜线等字符。
 		this.password = password == null ? "" : password;
@@ -35,8 +43,17 @@ public final class PublishConfig {
 
 	static PublishConfig load() {
 		return new PublishConfig(ApplicationPropertiesUtil.getProperty(MODE),
-				ApplicationPropertiesUtil.getProperty(HOST), ApplicationPropertiesUtil.getProperty(USER),
-				ApplicationPropertiesUtil.getProperty(PASSWORD));
+				ApplicationPropertiesUtil.getProperty(HOST), ApplicationPropertiesUtil.getProperty(PORT),
+				ApplicationPropertiesUtil.getProperty(USER), ApplicationPropertiesUtil.getProperty(PASSWORD));
+	}
+
+	/** 连接和保存时校验端口，手工配置有误时仍能启动后台并提示具体原因。 */
+	public int getPort() throws IOException {
+		int number = port.matches("[0-9]{1,5}") ? Integer.parseInt(port) : 0;
+		if (number < 1 || number > 65535) {
+			throw new IOException("SSH 登录端口号必须是 1 到 65535 之间的整数");
+		}
+		return number;
 	}
 
 	/** 使用启动时实际加载的配置。Windows 便携包通过 Tomcat 映射到 data/application.properties。 */
@@ -49,6 +66,7 @@ public final class PublishConfig {
 		settings.setProperty(MODE, type == PublishUtil.TYPE_SEO ? "separated" : "combined");
 		if (type == PublishUtil.TYPE_SEO) {
 			settings.setProperty(HOST, host);
+			settings.setProperty(PORT, Integer.toString(getPort()));
 			settings.setProperty(USER, username);
 			settings.setProperty(PASSWORD, password);
 		}
@@ -92,7 +110,7 @@ public final class PublishConfig {
 			}
 			Properties entry = new Properties();
 			entry.load(new StringReader(line));
-			if (!entry.containsKey(MODE) && !entry.containsKey(HOST)
+			if (!entry.containsKey(MODE) && !entry.containsKey(HOST) && !entry.containsKey(PORT)
 					&& !entry.containsKey(USER) && !entry.containsKey(PASSWORD)) {
 				kept.append(line);
 			}

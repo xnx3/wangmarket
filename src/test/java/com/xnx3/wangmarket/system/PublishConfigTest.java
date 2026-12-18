@@ -28,12 +28,13 @@ public class PublishConfigTest {
 		Path file = folder.newFile("application.properties").toPath();
 		String keep = "# 本地设置\r\nother=keep\\\r\ncloud.server.sftp.host=value\r\npath=C:\\\\\r\n";
 		Files.write(file, (keep + "  cloud.server.sftp.password:old\\\r\nsecret\r\n"
-				+ "wangmarket.deployment.mode=combined\r\ncloud.server.sftp.password=old2").getBytes(StandardCharsets.UTF_8));
+				+ "cloud.server.sftp.port=22\r\nwangmarket.deployment.mode=combined\r\ncloud.server.sftp.password=old2").getBytes(StandardCharsets.UTF_8));
 		String password = " #密=码:\\!  ";
-		PublishConfig config = new PublishConfig("separated", " 192.0.2.1 ", " user ", password);
+		PublishConfig config = new PublishConfig("separated", " 192.0.2.1 ", " 2222 ", " user ", password);
 		config.save(file);
 		assertEquals(PublishUtil.TYPE_SEO, PublishUtil.getPublishType(null));
 		assertSame(config, PublishUtil.getConfig());
+		assertEquals(2222, PublishUtil.getConfig().getPort());
 		byte[] saved = Files.readAllBytes(file);
 		String text = new String(saved, StandardCharsets.UTF_8);
 		assertTrue(text.startsWith(keep));
@@ -45,6 +46,7 @@ public class PublishConfigTest {
 		}
 		assertEquals("separated", reloaded.getProperty(PublishConfig.MODE));
 		assertEquals("192.0.2.1", reloaded.getProperty("cloud.server.sftp.host"));
+		assertEquals("2222", reloaded.getProperty("cloud.server.sftp.port"));
 		assertEquals("user", reloaded.getProperty("cloud.server.sftp.username"));
 		assertEquals(password, reloaded.getProperty("cloud.server.sftp.password"));
 		config.save(file);
@@ -54,6 +56,19 @@ public class PublishConfigTest {
 		assertEquals(PublishUtil.TYPE_WANGMARKET, PublishUtil.getPublishType(null));
 		assertEquals(keep + "wangmarket.deployment.mode=combined\r\n",
 				new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+	}
+
+	@Test
+	public void invalidPortCannotOverwriteOrActivateSettings() throws IOException {
+		Path file = folder.newFile("application.properties").toPath();
+		byte[] previous = "cloud.server.sftp.port=2222\n".getBytes(StandardCharsets.UTF_8);
+		Files.write(file, previous);
+		for (String port : new String[] {"", "0", "-1", "65536", "999999999999", "22.5", "abc"}) {
+			PublishConfig config = new PublishConfig("separated", "192.0.2.1", port, "user", "example");
+			assertThrows(IOException.class, () -> config.save(file));
+			assertArrayEquals(previous, Files.readAllBytes(file));
+			assertSame(original, PublishUtil.getConfig());
+		}
 	}
 
 	@Test
