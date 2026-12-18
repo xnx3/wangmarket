@@ -11,7 +11,9 @@
 	#deployment strong {font-size:17px;font-weight:600;line-height:1.6}
 	#deployment p {margin:6px 0 0 24px;line-height:1.8;color:#556361}
 	#deployment fieldset {border:0;padding:0}
-	#server p {margin:0 0 12px}
+	#requirements {display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:16px 0;line-height:1.65}
+	#requirements dt {font-weight:600}
+	#requirements dd {margin:0;color:#556361}
 	#server label {display:block;margin:12px 0}
 	#server input {margin-top:5px;border-radius:4px}
 	#deployment .actions {display:flex;justify-content:flex-end;gap:12px;margin-top:18px}
@@ -32,8 +34,17 @@
 		<input type="radio" name="mode" value="separated" ${separated ? 'checked' : ''}><strong>管理后台与网站访问分离部署</strong>
 		<p>管理后台可安装在办公电脑上，网站发布到独立的公网服务器，拥有极高的安全防护能力。</p>
 	</label>
+	<dl id="requirements" hidden>
+		<dt>操作系统</dt>
+		<dd>推荐 Ubuntu 24.04 LTS。CentOS 7.9 也已实测通过。<br>CentOS 7 已停止维护，CentOS 7.4 暂未验证。</dd>
+		<dt>参考配置</dt>
+		<dd>访问量较小的网站可选 0.5 核 CPU、0.5 GB 内存。</dd>
+		<dt>运行环境</dt>
+		<dd>Linux x86_64，使用 systemd，系统软件源可用。</dd>
+		<dt>首次安装</dt>
+		<dd>请使用 root 账号和密码通过 SSH（22 端口）登录。<br>请开放网站访问端口 80，并确保该端口空闲。</dd>
+	</dl>
 	<fieldset id="server" hidden disabled>
-		<p>请准备支持 systemd 和 SSH 密码登录的 Linux x86_64 服务器。<br>首次安装使用 root 账号，需开放 22、80 端口。</p>
 		<label>公网服务器 IP<input class="layui-input" name="host" placeholder="例如 203.0.113.10" autocomplete="off" required></label>
 		<label>SSH 登录账号<input class="layui-input" name="username" autocomplete="off" required></label>
 		<label>SSH 登录密码<input class="layui-input" name="password" type="password" autocomplete="off" required></label>
@@ -47,6 +58,7 @@
 <script>
 (function () {
 	const form = document.getElementById('deployment');
+	const requirements = document.getElementById('requirements');
 	const server = document.getElementById('server');
 	const test = document.getElementById('test');
 	const next = document.getElementById('next');
@@ -55,6 +67,7 @@
 
 	function displayMode() {
 		const separate = form.elements.mode.value === 'separated';
+		requirements.hidden = !separate;
 		server.hidden = server.disabled = test.hidden = !separate || !local;
 		next.disabled = !local && (separate || ${separated});
 		next.textContent = separate ? '安装并继续' : '下一步';
