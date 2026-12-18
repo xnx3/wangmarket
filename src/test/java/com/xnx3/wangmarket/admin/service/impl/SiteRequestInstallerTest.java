@@ -25,6 +25,18 @@ public class SiteRequestInstallerTest {
 	}
 
 	@Test
+	public void sshSessionUsesConfiguredPortAndDefaultsTo22ForOlderSettings() throws Exception {
+		PublishConfig legacy = new PublishConfig("separated", "192.0.2.1", "user", "example");
+		assertEquals(22, SeparatedSitePublisher.newSession(legacy).getPort());
+		for (int port : new int[] {1, 2222, 65535}) {
+			PublishConfig config = new PublishConfig("separated", "192.0.2.1", Integer.toString(port), "user", "example");
+			assertEquals(port, SeparatedSitePublisher.newSession(config).getPort());
+		}
+		PublishConfig invalid = new PublishConfig("separated", "192.0.2.1", "65536", "user", "example");
+		assertThrows(IOException.class, () -> SeparatedSitePublisher.newSession(invalid));
+	}
+
+	@Test
 	public void rejectsIncompleteOversizedAndCorruptedDownloads() {
 		for (int length : new int[] { 0, 2_564_143, 2_564_144, 2_564_145 }) {
 			ByteArrayInputStream input = new ByteArrayInputStream(new byte[length]);

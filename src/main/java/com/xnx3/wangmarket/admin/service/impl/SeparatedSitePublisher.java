@@ -217,7 +217,7 @@ public final class SeparatedSitePublisher {
 			throw new IOException("请在 application.properties 中填写 cloud.server.sftp.host、"
 					+ "cloud.server.sftp.username 和 cloud.server.sftp.password");
 		}
-		Session session = new JSch().getSession(config.username, config.host, 22);
+		Session session = new JSch().getSession(config.username, config.host, config.getPort());
 		session.setPassword(config.password);
 		session.setConfig("PreferredAuthentications", "password");
 		// 与现有 SEO 部署兼容，连接使用部署方填写的地址和账号密码。
