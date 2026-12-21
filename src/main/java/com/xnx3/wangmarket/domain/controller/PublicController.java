@@ -113,10 +113,11 @@ public class PublicController extends BaseController {
 		requestInfo.setUserAgent(request.getHeader("User-Agent"));
 		Log.requestLog(request, requestInfo, simpleSiteVO);
 		
-		// 网站冻结或到期后暂停访问
 		SimpleSite simpleSite = simpleSiteVO.getSimpleSite();
-		if(isSiteUnavailable(simpleSite)){
+		String pauseReason = getPauseReason(simpleSite, DateUtil.timeForUnix10());
+		if(pauseReason != null){
 			response.setHeader("Cache-Control", "no-store");
+			model.addAttribute("pauseReason", pauseReason);
 			model.addAttribute("url", simpleSiteVO.getServerName()+"/"+htmlFile);
 			return "domain/pause";
 		}
@@ -235,7 +236,7 @@ public class PublicController extends BaseController {
 		}else{
 			//访问日志记录
 			alonePageRequestLog(request, "sitemap.xml", simpleSiteVO);
-			if(isSiteUnavailable(simpleSiteVO.getSimpleSite())){
+			if(getPauseReason(simpleSiteVO.getSimpleSite(), DateUtil.timeForUnix10()) != null){
 				response.setHeader("Cache-Control", "no-store");
 				return error404();
 			}
@@ -270,7 +271,7 @@ public class PublicController extends BaseController {
 		}else{
 			//访问日志记录
 			alonePageRequestLog(request, SafetyUtil.xssFilter(htmlFile), simpleSiteVO);
-			if(isSiteUnavailable(simpleSiteVO.getSimpleSite())){
+			if(getPauseReason(simpleSiteVO.getSimpleSite(), DateUtil.timeForUnix10()) != null){
 				response.setHeader("Cache-Control", "no-store");
 				return error404();
 			}
@@ -302,10 +303,21 @@ public class PublicController extends BaseController {
 		Log.requestLog(request, requestInfo, simpleSiteVO);
 	}
 
-	private boolean isSiteUnavailable(SimpleSite site){
+	/**
+	 * 与分离部署的访问规则一致，人工冻结优先于到期，因为续费无法解除冻结。
+	 * @param now 当前 Unix 时间戳（秒），到达有效期截止时间即视为到期
+	 * @return 暂停页显示的原因，允许访问时返回 null
+	 */
+	static String getPauseReason(SimpleSite site, int now){
+		if(Site.STATE_FREEZE.equals(site.getState())){
+			return "网站已冻结";
+		}
+		// 兼容未设置有效期的站点，仅正数时间戳表示有到期限制。
 		Integer expiretime = site.getExpiretime();
-		return Site.STATE_FREEZE.equals(site.getState())
-				|| (expiretime != null && expiretime > 0 && expiretime <= DateUtil.timeForUnix10());
+		if(expiretime != null && expiretime > 0 && expiretime <= now){
+			return "网站已到期";
+		}
+		return null;
 	}
 	
 	/**
