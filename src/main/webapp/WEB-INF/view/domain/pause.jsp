@@ -3,14 +3,15 @@
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
 <html>
 	<head>
-	<title>暂停访问</title>
+	<%-- 页签和正文统一使用前台访问时判定的暂停原因。 --%>
+	<title><c:out value="${pauseReason}"/></title>
 	<meta http-equiv="pragma" content="no-cache">
 	<meta http-equiv="cache-control" content="no-cache">
 	<meta http-equiv="expires" content="0">	
 	
 	<body>
 		<div style="padding-top:250px; text-align:center;">
-			<h1>您所访问的网站已暂停</h1>
+			<h1><c:out value="${pauseReason}"/></h1>
 			<div>${url }</div>
 		</div>
 
