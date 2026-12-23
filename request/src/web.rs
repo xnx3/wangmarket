@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -12,7 +13,8 @@ use rustix::fs::{openat, Mode, OFlags};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio_util::io::ReaderStream;
 
-use crate::sites::{normalize_domain, Sites};
+use crate::access::Access;
+use crate::sites::{normalize_domain, Site, Sites};
 
 type Body = http_body_util::combinators::UnsyncBoxBody<Bytes, io::Error>;
 
@@ -22,18 +24,20 @@ const MAX_RANGE_HEADER_BYTES: usize = 128;
 pub struct Web {
     pub root: File,
     pub sites: Arc<Sites>,
+    pub access: Arc<Access>,
 }
 
 impl Web {
     pub async fn respond(
         &self,
         request: Request<Incoming>,
+        ip: IpAddr,
     ) -> Result<Response<Body>, std::convert::Infallible> {
         let head = request.method() == Method::HEAD;
-        Ok(self.serve(request, head).await)
+        Ok(self.serve(request, head, ip).await)
     }
 
-    async fn serve(&self, request: Request<Incoming>, head: bool) -> Response<Body> {
+    async fn serve(&self, request: Request<Incoming>, head: bool, ip: IpAddr) -> Response<Body> {
         // 公网端只读取文件。带请求体的连接直接关闭，避免等待客户端继续发送数据。
         if request.headers().contains_key(header::TRANSFER_ENCODING)
             || !request.body().is_end_stream()
@@ -66,6 +70,31 @@ impl Web {
         let Some(site) = site else {
             return message(StatusCode::NOT_FOUND, "网站不存在", head);
         };
+        // 主域名与附加域名共用站点编号，日志保留本次访问使用的域名。
+        let mut visit = self.access.begin(site.id, authority.host(), ip, &request);
+        let response = self.serve_site(request, head, site).await;
+        visit.set_status(response.status().as_u16());
+        if head || !response.status().is_success() {
+            return response;
+        }
+        // 只累计交给 Hyper 的文件数据块。分段请求和提前中断都按已输出的部分计量。
+        response.map(|body| {
+            body.map_frame(move |frame| {
+                if let Some(bytes) = frame.data_ref() {
+                    visit.add_bytes(bytes.len());
+                }
+                frame
+            })
+            .boxed_unsync()
+        })
+    }
+
+    async fn serve_site(
+        &self,
+        request: Request<Incoming>,
+        head: bool,
+        site: Arc<Site>,
+    ) -> Response<Body> {
         if site.frozen {
             return message(StatusCode::FORBIDDEN, "网站已冻结", head);
         }

@@ -1,3 +1,4 @@
+mod access;
 mod sites;
 mod web;
 
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sites::{Site, Sites};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
@@ -127,6 +129,10 @@ fn limit_control(bytes: &[u8]) -> io::Result<()> {
 async fn serve() -> io::Result<()> {
     let root_path = fs::canonicalize(setting("WANGMARKET_SEO_WEB_ROOT", "/mnt/web"))?;
     let state_path = setting("WANGMARKET_SEO_STATE", "/mnt/wangmarket/data/sites.json");
+    let logs = fs::canonicalize(setting("WANGMARKET_SEO_LOGS", "/mnt/wangmarket/logs"))?;
+    if logs.starts_with(&root_path) {
+        return Err(io::Error::other("访问日志必须位于网站目录之外"));
+    }
     let socket_path = socket_path();
     let address = env::var("WANGMARKET_SEO_LISTEN").unwrap_or_else(|_| "0.0.0.0:80".into());
     for path in [&state_path, &socket_path] {
@@ -144,13 +150,22 @@ async fn serve() -> io::Result<()> {
     let web = Arc::new(web::Web {
         root: File::open(root_path)?,
         sites: Arc::clone(&sites),
+        access: access::Access::start(logs),
     });
+    // systemd 停服和前台 Ctrl+C 都结束接收循环，让日志任务写完队列。
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = TcpListener::bind(&address).await?;
     eprintln!("网站访问服务已启动：{address}");
     let connections = Arc::new(Semaphore::new(4096));
     tokio::spawn(control_loop(control, sites));
     loop {
-        let (socket, _) = match listener.accept().await {
+        let accepted = tokio::select! {
+            _ = terminate.recv() => return Ok(()),
+            _ = interrupt.recv() => return Ok(()),
+            result = listener.accept() => result,
+        };
+        let (socket, peer) = match accepted {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("接收 HTTP 连接失败：{error}");
@@ -166,7 +181,7 @@ async fn serve() -> io::Result<()> {
             let _permit = permit;
             let handler = service_fn(move |request| {
                 let web = Arc::clone(&web);
-                async move { web.respond(request).await }
+                async move { web.respond(request, peer.ip()).await }
             });
             let connection = http1::Builder::new()
                 .timer(TokioTimer::new())

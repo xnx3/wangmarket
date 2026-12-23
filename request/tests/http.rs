@@ -5,9 +5,28 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 struct Running(Child);
+
+impl Running {
+    // 模拟 systemd 正常停服，验证进程退出前写完尚未凑满一批的明细。
+    fn stop(mut self) -> io::Result<()> {
+        let status = Command::new("sh")
+            .args(["-c", "kill -TERM \"$1\"", "stop"])
+            .arg(self.0.id().to_string())
+            .status()?;
+        assert!(status.success());
+        for _ in 0..250 {
+            if let Some(status) = self.0.try_wait()? {
+                assert!(status.success());
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Err(io::Error::other("访问服务停服超时"))
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -20,6 +39,8 @@ impl Drop for Running {
 fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("web");
+    let logs = temp.path().join("logs");
+    fs::create_dir(&logs)?;
     let directory = root.join("example.com");
     fs::create_dir_all(directory.join("fileupload"))?;
     fs::write(directory.join("index.html"), "site home")?;
@@ -38,6 +59,7 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         cmd.env("WANGMARKET_SEO_LISTEN", address.to_string())
             .env("WANGMARKET_SEO_SOCKET", &socket)
             .env("WANGMARKET_SEO_WEB_ROOT", &root)
+            .env("WANGMARKET_SEO_LOGS", &logs)
             .env("WANGMARKET_SEO_STATE", temp.path().join("sites.json"));
         cmd
     };
@@ -89,10 +111,19 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     let partial = request(
         "WWW.Example.com",
         "/fileupload/photo.png",
-        "Range: bytes=1-3\r\n",
+        "Range: bytes=1-3\r\nUser-Agent: Test/1.0\r\nReferer: https://origin.example/\r\n",
     )?;
     assert!(partial.starts_with("HTTP/1.1 206"));
     assert!(partial.ends_with("hot"));
+    let head =
+        request_raw("HEAD / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n".into())?;
+    assert!(head.starts_with("HTTP/1.1 200"));
+    let cached = request(
+        "example.com",
+        "/",
+        "If-Modified-Since: Fri, 01 Jan 2100 00:00:00 GMT\r\n",
+    )?;
+    assert!(cached.starts_with("HTTP/1.1 304"));
 
     // 查询参数仅影响目录跳转的 Location。选站和读取文件仍依据已登记域名及路径。
     let redirect = request("example.com", "/fileupload?preview=1", "")?;
@@ -131,6 +162,17 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         assert!(response.starts_with("HTTP/1.1 200"));
         assert!(response.ends_with("photo"));
     }
+
+    // 用稀疏文件模拟大视频，读取一部分后断开。缓冲区可提前接收数据，仅断言合理的范围。
+    let video_size = 128 * 1024 * 1024;
+    fs::File::create(directory.join("fileupload/movie.mp4"))?.set_len(video_size)?;
+    let mut download = TcpStream::connect(address)?;
+    download.set_read_timeout(Some(Duration::from_secs(5)))?;
+    download.write_all(b"GET /fileupload/movie.mp4 HTTP/1.1\r\nHost: example.com\r\n\r\n")?;
+    let mut prefix = [0; 4096];
+    download.read_exact(&mut prefix)?;
+    assert!(prefix.starts_with(b"HTTP/1.1 200"));
+    drop(download);
 
     record["expires_at"] = json!(1);
     update("sync", record.clone())?;
@@ -176,7 +218,44 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     update("bind", json!({"site": record, "previous": "example.com"}))?;
     assert!(request("example.com", "/", "")?.ends_with("网站不存在"));
     assert!(request("www.example.com", "/", "")?.ends_with("网站已冻结"));
-    drop(service);
+    service.stop()?;
+    let mut records = Vec::new();
+    for file in fs::read_dir(&logs)? {
+        for line in fs::read_to_string(file?.path())?.lines() {
+            records.push(serde_json::from_str::<Value>(line)?);
+        }
+    }
+    assert!(!records.is_empty());
+    assert!(records
+        .iter()
+        .all(|row| row["siteId"] == 42 && row["ip"] == "127.0.0.1"));
+    let range = records.iter().find(|row| row["status"] == 206).unwrap();
+    assert_eq!(range["domain"], "WWW.Example.com");
+    assert_eq!(range["path"], "/fileupload/photo.png");
+    assert_eq!(range["bytes"], 3);
+    assert_eq!(range["userAgent"], "Test/1.0");
+    assert_eq!(range["referer"], "https://origin.example/");
+    assert!(records
+        .iter()
+        .any(|row| row["method"] == "HEAD" && row["bytes"] == 0));
+    assert!(records
+        .iter()
+        .any(|row| row["status"] == 304 && row["bytes"] == 0));
+    assert!(records
+        .iter()
+        .any(|row| row["status"] == 404 && row["bytes"] == 0));
+    let movie = records
+        .iter()
+        .find(|row| row["path"] == "/fileupload/movie.mp4")
+        .unwrap();
+    let partial_bytes = movie["bytes"].as_u64().unwrap();
+    assert!((1..video_size).contains(&partial_bytes));
+    // 两次首页、一次分段、四次完整图片及一次中断的视频下载。
+    let total = records
+        .iter()
+        .map(|row| row["bytes"].as_u64().unwrap())
+        .sum::<u64>();
+    assert_eq!(total, 2 * 9 + 3 + 4 * 5 + partial_bytes);
     let _restarted = start()?;
     assert!(request("new.example.com", "/", "")?.ends_with("网站已冻结"));
     record["frozen"] = json!(false);
