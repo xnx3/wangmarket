@@ -27,4 +27,22 @@
 | `site sync` | `{"id":42,"domain":"example.com","aliases":["www.example.com"],"frozen":false,"expires_at":0}` | 更新已建目录的站点访问记录 |
 | `site import` | 由站点记录组成的 JSON 数组 | 批量迁移，按站点 ID 更新 |
 
-环境变量 `WANGMARKET_SEO_WEB_ROOT`、`WANGMARKET_SEO_STATE`、`WANGMARKET_SEO_SOCKET` 和 `WANGMARKET_SEO_LISTEN` 可用于本机联测。状态文件和管理套接字放在站点目录之外。
+环境变量 `WANGMARKET_SEO_WEB_ROOT`、`WANGMARKET_SEO_STATE`、`WANGMARKET_SEO_LOGS`、`WANGMARKET_SEO_SOCKET` 和 `WANGMARKET_SEO_LISTEN` 可用于本机联测。事先创建日志目录，将日志、状态文件和管理套接字放在站点目录之外。
+
+## 流量与访问明细
+
+运行 `/mnt/wangmarket/site-request traffic list` 查询今天的所有站点流量。指定日期时使用 `/mnt/wangmarket/site-request traffic list 2026-05-02`。按公网服务器本地日期查询今天、昨天和前天，超出范围或日期无效时命令返回错误。输出为 JSON 数组，例如 `[{"siteId":42,"bytes":15360}]`。内存累计值在服务重启后清零。
+
+主域名和附加域名共享站点编号。按请求开始日期归档，响应结束或中断时累计交给 HTTP 层的资源正文字节。分段下载按已输出部分统计，HEAD、304、跳转和错误响应计零字节。浏览器或 CDN 直接命中的请求只有到达本服务时才会产生记录。
+
+访问明细按天追加到 `/mnt/wangmarket/logs/YYYY-MM-DD.log`。每行一个 JSON 对象，包含请求时间（Unix 秒）、站点编号、域名、路径、连接端 IP、方法、状态码、字节数、User-Agent 和 Referer。所有站点共用队列，满 50 条、最早一条等待 60 秒或正常停服时写出。队列满时跳过新明细及其流量并告警。三天保留期仅适用于内存汇总。
+
+## 健康检查
+
+访问 `GET /health` 可用公网机 IP 或域名。接口读取内存标记，免记日志和流量。后台写入任务每秒重试，连续第 11 次出现同一错误时检查日志目录所在分区，暂停统计并保留当前批次，网站文件照常提供。每 60 秒尝试补写剩余字节，成功后恢复统计。暂停期间的请求跳过统计。
+
+| HTTP 状态 | 响应正文 | 含义 |
+| --- | --- | --- |
+| 200 | `OK` | 正常 |
+| 500 | `Disk full` | 日志分区可用空间或 inode 耗尽 |
+| 500 | `Log write failed` | 其他持续写入错误 |
