@@ -66,10 +66,21 @@ impl Web {
         {
             return message(StatusCode::BAD_REQUEST, "请求域名格式不正确", head);
         }
+        // 健康检查允许直接访问公网机 IP。只读内存，不计入任何网站的访问明细或流量。
+        if request.uri().path() == "/health" && (head || request.method() == Method::GET) {
+            return match self.access.error() {
+                Some(error) => message(StatusCode::INTERNAL_SERVER_ERROR, error, head),
+                None => message(StatusCode::OK, "OK", head),
+            };
+        }
         let site = normalize_domain(authority.host()).and_then(|domain| self.sites.lookup(&domain));
         let Some(site) = site else {
             return message(StatusCode::NOT_FOUND, "网站不存在", head);
         };
+        // 写盘故障期间照常提供文件，跳过日志字段复制和流量统计。
+        if self.access.error().is_some() {
+            return self.serve_site(request, head, site).await;
+        }
         // 主域名与附加域名共用站点编号，日志保留本次访问使用的域名。
         let mut visit = self.access.begin(site.id, authority.host(), ip, &request);
         let response = self.serve_site(request, head, site).await;

@@ -3,8 +3,8 @@ use std::io::{self, Write};
 use std::net::IpAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,9 @@ use crate::traffic::Traffic;
 
 const BATCH_SIZE: usize = 50;
 const MAX_WAIT: Duration = Duration::from_secs(60);
+const HEALTHY: u8 = 0;
+const DISK_FULL: u8 = 1;
+const WRITE_FAILED: u8 = 2;
 
 // 每行一个 JSON 对象，使用序列化器转义来自请求的引号和换行。
 #[derive(Default, Serialize)]
@@ -39,6 +42,15 @@ pub struct Access {
     pub traffic: Arc<Traffic>,
     logs: SyncSender<(Instant, Record)>,
     dropped: AtomicU64,
+    health: Arc<AtomicU8>,
+    // 最后一个请求端释放时自动断开，唤醒可能正在等待磁盘恢复的写入任务。
+    _running: mpsc::Sender<()>,
+}
+
+/// 只有后台写入任务调用文件系统。HTTP 请求通过共享标记读取结果。
+struct LogWriter {
+    health: Arc<AtomicU8>,
+    shutdown: Receiver<()>,
 }
 
 pub struct Visit {
@@ -49,10 +61,16 @@ pub struct Visit {
 impl Access {
     pub fn start(directory: PathBuf) -> Arc<Self> {
         let (logs, receiver) = mpsc::sync_channel(1024);
+        let (running, shutdown) = mpsc::channel();
+        let health = Arc::new(AtomicU8::new(HEALTHY));
+        let writer = LogWriter {
+            health: Arc::clone(&health),
+            shutdown,
+        };
         let traffic = Arc::new(Traffic::default());
         let totals = Arc::clone(&traffic);
         // 运行时关闭时先释放请求端，写入任务读完队列及最后一批后退出。
-        tokio::task::spawn_blocking(move || write_logs(&directory, receiver, &totals));
+        tokio::task::spawn_blocking(move || write_logs(&directory, receiver, &totals, writer));
         // 无访问或写盘暂停期间也释放过期日期。按自然日比较，兼容夏令时变化。
         let retained = Arc::clone(&traffic);
         tokio::spawn(async move {
@@ -62,10 +80,20 @@ impl Access {
             }
         });
         Arc::new(Self {
+            health,
+            _running: running,
             traffic,
             logs,
             dropped: AtomicU64::new(0),
         })
+    }
+
+    pub fn error(&self) -> Option<&'static str> {
+        match self.health.load(Ordering::Relaxed) {
+            HEALTHY => None,
+            DISK_FULL => Some("Disk full"),
+            _ => Some("Log write failed"),
+        }
     }
 
     pub fn begin<B>(
@@ -102,6 +130,10 @@ impl Access {
     }
 
     fn finish(&self, record: Record) {
+        // 可能在大文件传输期间进入暂停状态，此时也跳过结算。
+        if self.error().is_some() {
+            return;
+        }
         // 下载完成时只尝试入队。磁盘跟不上时限制队列长度和告警频率。
         if self.logs.try_send((Instant::now(), record)).is_err() {
             let lost = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
@@ -129,7 +161,12 @@ impl Drop for Visit {
     }
 }
 
-fn write_logs(directory: &Path, receiver: Receiver<(Instant, Record)>, traffic: &Traffic) {
+fn write_logs(
+    directory: &Path,
+    receiver: Receiver<(Instant, Record)>,
+    traffic: &Traffic,
+    writer: LogWriter,
+) {
     let mut batch = Vec::with_capacity(BATCH_SIZE);
     let mut buffer = Vec::new();
     while let Ok((queued, mut record)) = receiver.recv() {
@@ -156,26 +193,84 @@ fn write_logs(directory: &Path, receiver: Receiver<(Instant, Record)>, traffic: 
                 serde_json::to_writer(&mut buffer, record).expect("序列化访问记录");
                 buffer.push(b'\n');
             }
-            let path = directory.join(format!("{}.log", rows[0].day));
-            if let Err(error) = append(&path, &buffer) {
-                eprintln!(
-                    "追加访问日志 {} 失败，丢失最多 {} 条：{error}",
-                    path.display(),
-                    rows.len()
-                );
+            if !writer.append(directory, rows[0].day, &buffer) {
+                return;
             }
         }
         batch.clear();
     }
 }
 
-fn append(path: &Path, bytes: &[u8]) -> io::Result<()> {
+#[derive(Default)]
+struct Failures {
+    last: Option<(io::ErrorKind, Option<i32>)>,
+    count: u32,
+}
+
+impl Failures {
+    // 用系统错误码区分相同 ErrorKind 下的不同故障。每批成功后重新计数。
+    fn repeated(&mut self, error: &io::Error) -> bool {
+        let key = (error.kind(), error.raw_os_error());
+        if self.last != Some(key) {
+            self.last = Some(key);
+            self.count = 0;
+        }
+        self.count = self.count.saturating_add(1);
+        self.count > 10
+    }
+}
+
+impl LogWriter {
+    /// 重试期间保留当前批次，暂停接收后续明细，因此内存统计最多领先一批。
+    /// 返回 false 表示停服时磁盘仍不可写，结束任务以免阻塞进程退出。
+    fn append(&self, directory: &Path, day: NaiveDate, mut remaining: &[u8]) -> bool {
+        let path = directory.join(format!("{day}.log"));
+        let mut failures = Failures::default();
+        while let Err(error) = append_remaining(&path, &mut remaining) {
+            let paused = self.health.load(Ordering::Relaxed) != HEALTHY;
+            let delay = if paused || failures.repeated(&error) {
+                // 日志目录所在的文件系统可能单独挂载。使用普通账号可分配的块和 inode 数。
+                let full = rustix::fs::statvfs(directory)
+                    .is_ok_and(|fs| fs.f_bavail == 0 || (fs.f_files > 0 && fs.f_favail == 0));
+                self.health.store(
+                    if full { DISK_FULL } else { WRITE_FAILED },
+                    Ordering::Relaxed,
+                );
+                Duration::from_secs(60)
+            } else {
+                Duration::from_secs(1)
+            };
+            eprintln!(
+                "追加访问日志 {} 失败：{error}，{} 秒后重试",
+                path.display(),
+                delay.as_secs()
+            );
+            if self.shutdown.recv_timeout(delay) != Err(RecvTimeoutError::Timeout) {
+                return false;
+            }
+        }
+        // 只有实际补写完本批剩余内容才恢复，避免仅凭可用空间误判。
+        self.health.store(HEALTHY, Ordering::Relaxed);
+        true
+    }
+}
+
+fn append_remaining(path: &Path, remaining: &mut &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o640)
         .open(path)?;
-    file.write_all(bytes)
+    // 磁盘可能在批次中途写满。保留未写入的后缀，防止重试重复追加前半批。
+    while !remaining.is_empty() {
+        match file.write(remaining) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => *remaining = &remaining[n..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -189,7 +284,18 @@ mod tests {
         let directory = temp.path().to_owned();
         let file = directory.join("2026-05-02.log");
         let (sender, receiver) = mpsc::sync_channel(0);
-        let writer = thread::spawn(move || write_logs(&directory, receiver, &Traffic::default()));
+        let (_running, shutdown) = mpsc::channel();
+        let writer = thread::spawn(move || {
+            write_logs(
+                &directory,
+                receiver,
+                &Traffic::default(),
+                LogWriter {
+                    health: Arc::default(),
+                    shutdown,
+                },
+            )
+        });
         let record = || Record {
             day: NaiveDate::from_ymd_opt(2026, 5, 2).unwrap(),
             ..Record::default()
@@ -237,6 +343,49 @@ mod tests {
                 .lines()
                 .count(),
             1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_eleven_consecutive_identical_errors_trigger_the_check() {
+        let mut failures = Failures::default();
+        for code in [28, 13] {
+            for _ in 0..10 {
+                assert!(!failures.repeated(&io::Error::from_raw_os_error(code)));
+            }
+        }
+        assert!(failures.repeated(&io::Error::from_raw_os_error(13)));
+    }
+
+    #[tokio::test]
+    async fn paused_requests_skip_logs_and_totals_until_the_batch_is_written() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let access = Access::start(temp.path().into());
+        let (_, shutdown) = mpsc::channel();
+        let writer = LogWriter {
+            health: Arc::clone(&access.health),
+            shutdown,
+        };
+        let day = Local::now().date_naive();
+        for (status, message) in [(DISK_FULL, "Disk full"), (WRITE_FAILED, "Log write failed")] {
+            access.health.store(status, Ordering::Relaxed);
+            assert_eq!(access.error(), Some(message));
+            access.finish(Record {
+                day,
+                site_id: 1,
+                bytes: 77,
+                ..Record::default()
+            });
+            assert!(writer.append(temp.path(), day, b"{}\n"));
+            assert_eq!(access.error(), None);
+        }
+        let traffic = Arc::clone(&access.traffic);
+        drop(access);
+        assert!(traffic.list(None, vec![])?.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join(format!("{day}.log")))?,
+            "{}\n{}\n"
         );
         Ok(())
     }

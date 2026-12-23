@@ -118,6 +118,11 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     let service = start()?;
     let mut record = json!({ "id": 42, "domain": "example.com", "aliases": ["www.example.com"], "frozen": false, "expires_at": 0 });
     update("import", json!([record]))?;
+    for host in ["127.0.0.1", "example.com"] {
+        let health = request(host, "/health", "")?;
+        assert!(health.starts_with("HTTP/1.1 200"));
+        assert!(health.ends_with("\r\n\r\nOK"));
+    }
     assert_eq!(traffic(&[])?, json!([{"siteId":42,"bytes":0}]));
     let invalid = application()
         .args(["traffic", "list", "2026-02-30"])
@@ -248,6 +253,7 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         }
     }
     assert!(!records.is_empty());
+    assert!(records.iter().all(|row| row["path"] != "/health"));
     assert!(records
         .iter()
         .all(|row| row["siteId"] == 42 && row["ip"] == "127.0.0.1"));
