@@ -126,7 +126,7 @@ fn limit_control(bytes: &[u8]) -> io::Result<()> {
 
 async fn serve() -> io::Result<()> {
     let root_path = fs::canonicalize(setting("WANGMARKET_SEO_WEB_ROOT", "/mnt/web"))?;
-    let state_path = setting("WANGMARKET_SEO_STATE", "/var/lib/wangmarket-seo/sites.json");
+    let state_path = setting("WANGMARKET_SEO_STATE", "/mnt/wangmarket/data/sites.json");
     let socket_path = socket_path();
     let address = env::var("WANGMARKET_SEO_LISTEN").unwrap_or_else(|_| "0.0.0.0:80".into());
     for path in [&state_path, &socket_path] {

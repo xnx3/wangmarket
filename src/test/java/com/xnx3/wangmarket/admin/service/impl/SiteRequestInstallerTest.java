@@ -52,6 +52,9 @@ public class SiteRequestInstallerTest {
 		assertFalse(script.contains("\r"));
 		assertFalse(unit.contains("\r"));
 		assertTrue(script.contains("x86_64"));
+		assertTrue(script.contains("install -d -o root -g root -m 0755 /mnt/wangmarket\n"));
+		assertTrue(script.contains("for path in /mnt/web /mnt/wangmarket/data /mnt/wangmarket/logs; do"));
+		assertTrue(script.contains("install -d -o \"$account\" -g \"$account\" -m 0750 \"$path\""));
 		assertTrue(unit.contains("User=wangmarket-seo\n"));
 		assertTrue(unit.contains("ExecStart=/mnt/wangmarket/site-request serve\n"));
 	}

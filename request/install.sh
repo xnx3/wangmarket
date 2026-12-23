@@ -69,15 +69,16 @@ exec 9>/run/site-request-install.lock
 flock -n 9 || fail "另一项安装正在进行"
 [ ! -e "$program" ] && [ ! -e "$unit" ] || fail "服务已存在，请重新测试连接"
 echo "$3  $2" | sha256sum -c - >/dev/null || fail "上传的访问程序校验失败"
-for path in /mnt/wangmarket /mnt/web /var/lib/wangmarket-seo "$program" "$unit"; do
+for path in /mnt/wangmarket /mnt/web /mnt/wangmarket/data /mnt/wangmarket/logs "$program" "$unit"; do
     [ ! -L "$path" ] || fail "安装路径不能是符号链接"
 done
 if ! id "$account" >/dev/null 2>&1; then
     useradd -r -U -M -s /sbin/nologin "$account"
 fi
 [ "$(id -u "$account")" != 0 ] || fail "访问服务需要独立的普通系统账号"
+# 程序目录由 root 管理。访问账号只在站点目录、状态目录和日志目录中写入。
 install -d -o root -g root -m 0755 /mnt/wangmarket
-for path in /mnt/web /var/lib/wangmarket-seo; do
+for path in /mnt/web /mnt/wangmarket/data /mnt/wangmarket/logs; do
     if [ ! -d "$path" ]; then
         install -d -o "$account" -g "$account" -m 0750 "$path"
     fi
