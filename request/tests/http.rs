@@ -103,9 +103,27 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         ))
     };
 
+    let traffic = |args: &[&str]| -> io::Result<Value> {
+        let output = application()
+            .args(["traffic", "list"])
+            .args(args)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
     let service = start()?;
     let mut record = json!({ "id": 42, "domain": "example.com", "aliases": ["www.example.com"], "frozen": false, "expires_at": 0 });
     update("import", json!([record]))?;
+    assert_eq!(traffic(&[])?, json!([{"siteId":42,"bytes":0}]));
+    let invalid = application()
+        .args(["traffic", "list", "2026-02-30"])
+        .output()?;
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("YYYY-MM-DD"));
     assert!(request("example.com", "/", "")?.ends_with("site home"));
     assert!(request("unregistered.example", "/", "")?.ends_with("网站不存在"));
     let partial = request(
@@ -124,6 +142,10 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         "If-Modified-Since: Fri, 01 Jan 2100 00:00:00 GMT\r\n",
     )?;
     assert!(cached.starts_with("HTTP/1.1 304"));
+    let date = chrono::Local::now().date_naive().to_string();
+    let expected = json!([{"siteId":42,"bytes":12}]);
+    assert_eq!(traffic(&[&date])?, expected);
+    assert_eq!(traffic(&[])?, expected);
 
     // 查询参数仅影响目录跳转的 Location。选站和读取文件仍依据已登记域名及路径。
     let redirect = request("example.com", "/fileupload?preview=1", "")?;
@@ -257,6 +279,7 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         .sum::<u64>();
     assert_eq!(total, 2 * 9 + 3 + 4 * 5 + partial_bytes);
     let _restarted = start()?;
+    assert_eq!(traffic(&[])?, json!([{"siteId":42,"bytes":0}]));
     assert!(request("new.example.com", "/", "")?.ends_with("网站已冻结"));
     record["frozen"] = json!(false);
     update("sync", record.clone())?;

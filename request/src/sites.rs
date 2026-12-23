@@ -111,6 +111,17 @@ impl Sites {
         self.registry.read().unwrap().domains.get(domain).cloned()
     }
 
+    /// 流量查询只需要站点编号，避免为每个附加域名重复生成结果。
+    pub fn ids(&self) -> Vec<u32> {
+        self.registry
+            .read()
+            .unwrap()
+            .sites
+            .keys()
+            .copied()
+            .collect()
+    }
+
     /// 单站覆盖和迁移导入共用校验。磁盘写入期间，请求继续使用已生效的快照。
     pub fn apply(&self, records: Vec<Site>) -> io::Result<()> {
         let _update = self.update.lock().unwrap();

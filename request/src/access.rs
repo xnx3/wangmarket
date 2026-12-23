@@ -12,6 +12,8 @@ use chrono::{Local, NaiveDate};
 use hyper::{header, Request};
 use serde::Serialize;
 
+use crate::traffic::Traffic;
+
 const BATCH_SIZE: usize = 50;
 const MAX_WAIT: Duration = Duration::from_secs(60);
 
@@ -34,6 +36,7 @@ struct Record {
 }
 
 pub struct Access {
+    pub traffic: Arc<Traffic>,
     logs: SyncSender<(Instant, Record)>,
     dropped: AtomicU64,
 }
@@ -46,9 +49,20 @@ pub struct Visit {
 impl Access {
     pub fn start(directory: PathBuf) -> Arc<Self> {
         let (logs, receiver) = mpsc::sync_channel(1024);
+        let traffic = Arc::new(Traffic::default());
+        let totals = Arc::clone(&traffic);
         // 运行时关闭时先释放请求端，写入任务读完队列及最后一批后退出。
-        tokio::task::spawn_blocking(move || write_logs(&directory, receiver));
+        tokio::task::spawn_blocking(move || write_logs(&directory, receiver, &totals));
+        // 无访问或写盘暂停期间也释放过期日期。按自然日比较，兼容夏令时变化。
+        let retained = Arc::clone(&traffic);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                retained.prune(Local::now().date_naive());
+            }
+        });
         Arc::new(Self {
+            traffic,
             logs,
             dropped: AtomicU64::new(0),
         })
@@ -115,18 +129,23 @@ impl Drop for Visit {
     }
 }
 
-fn write_logs(directory: &Path, receiver: Receiver<(Instant, Record)>) {
+fn write_logs(directory: &Path, receiver: Receiver<(Instant, Record)>, traffic: &Traffic) {
     let mut batch = Vec::with_capacity(BATCH_SIZE);
     let mut buffer = Vec::new();
-    while let Ok((queued, first)) = receiver.recv() {
+    while let Ok((queued, mut record)) = receiver.recv() {
         // 从最早一条明细入队时计时，后续请求不会推迟该批的截止时间。
-        batch.push(first);
-        while batch.len() < BATCH_SIZE {
+        loop {
+            // 只有日志任务接收的明细才参与统计。队列溢出或写盘挂起时，两者一起停下。
+            traffic.add(record.day, record.site_id, record.bytes);
+            batch.push(record);
+            if batch.len() == BATCH_SIZE {
+                break;
+            }
             let remaining = MAX_WAIT.saturating_sub(queued.elapsed());
-            let Ok((_, record)) = receiver.recv_timeout(remaining) else {
+            let Ok((_, next)) = receiver.recv_timeout(remaining) else {
                 break;
             };
-            batch.push(record);
+            record = next;
         }
         // 一批可能跨零点，长下载仍按请求开始的日期归档。
         batch.sort_by_key(|record| record.day);
@@ -170,7 +189,7 @@ mod tests {
         let directory = temp.path().to_owned();
         let file = directory.join("2026-05-02.log");
         let (sender, receiver) = mpsc::sync_channel(0);
-        let writer = thread::spawn(move || write_logs(&directory, receiver));
+        let writer = thread::spawn(move || write_logs(&directory, receiver, &Traffic::default()));
         let record = || Record {
             day: NaiveDate::from_ymd_opt(2026, 5, 2).unwrap(),
             ..Record::default()

@@ -1,5 +1,6 @@
 mod access;
 mod sites;
+mod traffic;
 mod web;
 
 use std::env;
@@ -46,11 +47,14 @@ enum Command {
     Unbind { binding: Unbinding },
     Sync { site: Site },
     Import { sites: Vec<Site> },
+    Traffic { date: Option<String> },
 }
 
 #[derive(Deserialize, Serialize)]
-struct Reply {
-    error: Option<String>,
+#[serde(untagged)]
+enum Reply {
+    Status { error: Option<String> },
+    Traffic(Vec<traffic::Usage>),
 }
 
 fn main() {
@@ -60,8 +64,11 @@ fn main() {
             .build()
             .and_then(|runtime| runtime.block_on(serve())),
         [group, operation] if group == "site" => manage(operation),
+        [group, operation, args @ ..] if group == "traffic" && operation == "list" && args.len() <= 1 => {
+            send_command(Command::Traffic { date: args.first().cloned() })
+        }
         _ => Err(io::Error::other(
-            "用法：site-request serve | site bind | site unbind | site sync | site import",
+            "用法：site-request serve | site bind | site unbind | site sync | site import | traffic list [YYYY-MM-DD]",
         )),
     };
     if let Err(error) = result {
@@ -79,9 +86,6 @@ fn socket_path() -> PathBuf {
 }
 
 fn manage(operation: &str) -> io::Result<()> {
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream as LocalStream;
-
     let input = read_control(std::io::stdin().lock())?;
     let command = match operation {
         "bind" => Command::Bind {
@@ -98,16 +102,29 @@ fn manage(operation: &str) -> io::Result<()> {
         },
         _ => return Err(io::Error::other("未知的站点管理命令")),
     };
+    send_command(command)
+}
+
+// 查询和写入共用本机套接字。只有站点写入命令从标准输入读取 JSON。
+fn send_command(command: Command) -> io::Result<()> {
+    use std::io::{BufReader, Write};
+    use std::os::unix::net::UnixStream as LocalStream;
+
     let mut socket = LocalStream::connect(socket_path())?;
     socket.set_read_timeout(Some(CONTROL_TIMEOUT))?;
     socket.set_write_timeout(Some(CONTROL_TIMEOUT))?;
     serde_json::to_writer(&mut socket, &command)?;
     socket.flush()?;
     socket.shutdown(std::net::Shutdown::Write)?;
-    let reply: Reply = serde_json::from_reader(socket.take(64 * 1024))?;
-    match reply.error {
-        Some(error) => Err(io::Error::other(error)),
-        None => Ok(()),
+    // 上千个站点的查询结果可能超过原状态回复的 64 KiB，按完整 JSON 读取。
+    match serde_json::from_reader(BufReader::new(socket))? {
+        Reply::Status { error: Some(error) } => Err(io::Error::other(error)),
+        Reply::Status { error: None } => Ok(()),
+        Reply::Traffic(rows) => {
+            let mut output = std::io::stdout().lock();
+            serde_json::to_writer(&mut output, &rows)?;
+            writeln!(output)
+        }
     }
 }
 
@@ -158,7 +175,11 @@ async fn serve() -> io::Result<()> {
     let listener = TcpListener::bind(&address).await?;
     eprintln!("网站访问服务已启动：{address}");
     let connections = Arc::new(Semaphore::new(4096));
-    tokio::spawn(control_loop(control, sites));
+    tokio::spawn(control_loop(
+        control,
+        sites,
+        Arc::clone(&web.access.traffic),
+    ));
     loop {
         let accepted = tokio::select! {
             _ = terminate.recv() => return Ok(()),
@@ -214,14 +235,15 @@ fn bind_control(path: &Path) -> io::Result<(UnixListener, File)> {
     Ok((listener, lock))
 }
 
-async fn control_loop(listener: UnixListener, sites: Arc<Sites>) {
+async fn control_loop(listener: UnixListener, sites: Arc<Sites>, traffic: Arc<traffic::Traffic>) {
     loop {
         match listener.accept().await {
             Ok((mut socket, _)) => {
-                let result = handle_control(&mut socket, Arc::clone(&sites)).await;
-                let reply = Reply {
-                    error: result.err().map(|error| error.to_string()),
-                };
+                let reply = handle_control(&mut socket, Arc::clone(&sites), Arc::clone(&traffic))
+                    .await
+                    .unwrap_or_else(|error| Reply::Status {
+                        error: Some(error.to_string()),
+                    });
                 if let Ok(bytes) = serde_json::to_vec(&reply) {
                     let _ = timeout(Duration::from_secs(5), socket.write_all(&bytes)).await;
                 }
@@ -234,7 +256,11 @@ async fn control_loop(listener: UnixListener, sites: Arc<Sites>) {
     }
 }
 
-async fn handle_control(socket: &mut UnixStream, sites: Arc<Sites>) -> io::Result<()> {
+async fn handle_control(
+    socket: &mut UnixStream,
+    sites: Arc<Sites>,
+    traffic: Arc<traffic::Traffic>,
+) -> io::Result<Reply> {
     let mut bytes = Vec::new();
     timeout(
         Duration::from_secs(10),
@@ -243,11 +269,19 @@ async fn handle_control(socket: &mut UnixStream, sites: Arc<Sites>) -> io::Resul
     .await??;
     limit_control(&bytes)?;
     let command = serde_json::from_slice(&bytes)?;
-    tokio::task::spawn_blocking(move || match command {
-        Command::Bind { binding } => sites.bind(binding.site, binding.previous.as_deref()),
-        Command::Unbind { binding } => sites.unbind(binding.id, &binding.domain),
-        Command::Sync { site } => sites.apply(vec![site]),
-        Command::Import { sites: records } => sites.apply(records),
+    tokio::task::spawn_blocking(move || {
+        match command {
+            Command::Bind { binding } => sites.bind(binding.site, binding.previous.as_deref())?,
+            Command::Unbind { binding } => sites.unbind(binding.id, &binding.domain)?,
+            Command::Sync { site } => sites.apply(vec![site])?,
+            Command::Import { sites: records } => sites.apply(records)?,
+            Command::Traffic { date } => {
+                return traffic
+                    .list(date.as_deref(), sites.ids())
+                    .map(Reply::Traffic)
+            }
+        }
+        Ok(Reply::Status { error: None })
     })
     .await?
 }
