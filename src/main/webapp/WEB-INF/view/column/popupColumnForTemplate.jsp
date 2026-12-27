@@ -310,7 +310,11 @@ layui.use(['form', 'layedit', 'laydate', 'element'], function(){
 			parent.parent.msg.close();
 			var obj = JSON.parse(result);
 			if(obj.result == '1'){
-				parent.parent.msg.success("操作成功");
+				if (obj.pageCleanupWarning) {
+					parent.parent.msg.failure(obj.pageCleanupWarning);
+				} else {
+					parent.parent.msg.success("操作成功");
+				}
 				parent.location.reload();	//刷新父窗口
 				parent.layer.close(index);
 			}else if(obj.result == '0'){

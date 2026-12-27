@@ -53,6 +53,9 @@ import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
 import com.xnx3.wangmarket.admin.util.SitePageUtil;
+import com.xnx3.wangmarket.admin.util.NewsFileUtil;
+import com.xnx3.wangmarket.admin.vo.NewsVO;
+import org.springframework.web.util.HtmlUtils;
 import com.xnx3.wangmarket.admin.util.TemplateUtil;
 import com.xnx3.wangmarket.admin.vo.SiteColumnTreeVO;
 import com.xnx3.wangmarket.admin.vo.TemplatePageListVO;
@@ -529,7 +532,7 @@ public class ColumnController extends BaseController {
 	@RequestMapping(value="savePopupColumnGaoJiUpdate${url.suffix}", method = RequestMethod.POST)
 	@ResponseBody
 	public BaseVO savePopupColumnGaoJiUpdate(SiteColumn siteColumn,HttpServletRequest request,Model model) throws IOException{
-		BaseVO vo = new BaseVO();
+		NewsVO vo = new NewsVO();
 		Site site = getSite();
 		if(site == null){
 			vo.setBaseVO(BaseVO.FAILURE, "要修改的栏目所属的站点不存在！");
@@ -744,6 +747,14 @@ public class ColumnController extends BaseController {
 		boolean renamedColumn = Func.isCMS(site) && oldCodeName != null && !oldCodeName.equals(sc.getCodeName());
 		if(renamedColumn){
 			siteColumnService.saveRenamedColumn(sc, oldCodeName);
+			// 栏目事务已提交。按编号发布时实际地址未变，保留原页面。
+			if (SiteColumn.isStandalonePage(sc.getType())) {
+				String oldName = TemplateCMS.standalonePageName(site, sc.getId(), oldCodeName);
+				String newName = TemplateCMS.standalonePageName(site, sc.getId(), sc.getCodeName());
+				if (!oldName.equals(newName)) {
+					cleanColumnPage(site, sc, oldName, "栏目已保存", vo);
+				}
+			}
 		}else{
 			sqlService.save(sc);
 		}
@@ -1047,7 +1058,7 @@ public class ColumnController extends BaseController {
 	@ResponseBody
 	public BaseVO newsCount(@RequestParam("id") int id) {
 		SiteColumn column = sqlService.findById(SiteColumn.class, id);
-		if (column == null || !column.getSiteid().equals(getSite().getId()) || !isList(column.getType())) {
+		if (column == null || !column.getSiteid().equals(getSite().getId()) || !SiteColumn.isInformationList(column.getType())) {
 			return error("请选择本站的信息列表栏目");
 		}
 		if (siteColumnService.hasChildren(column)) {
@@ -1057,8 +1068,14 @@ public class ColumnController extends BaseController {
 		return success(String.valueOf(count));
 	}
 
-	static boolean isList(Short type) {
-		return SiteColumn.TYPE_LIST.equals(type) || SiteColumn.TYPE_NEWS.equals(type) || SiteColumn.TYPE_IMAGENEWS.equals(type);
+	private void cleanColumnPage(Site site, SiteColumn column, String name, String action, NewsVO result) {
+		BaseVO cleanup = NewsFileUtil.deleteHtmlPage(site, name);
+		if (cleanup.getResult() != BaseVO.SUCCESS) {
+			ConsoleUtil.error("站点 " + site.getId() + " 栏目 " + column.getId()
+					+ " 旧页面 " + name + ".html 清理失败：" + cleanup.getInfo());
+			result.setPageCleanupWarning(action + "，旧页面 " + HtmlUtils.htmlEscape(name)
+					+ ".html 清理失败：" + HtmlUtils.htmlEscape(cleanup.getInfo()));
+		}
 	}
 
 	/**
@@ -1083,13 +1100,23 @@ public class ColumnController extends BaseController {
 		if (siteColumnService.hasChildren(siteColumn)) {
 			return error("该栏目下还有子栏目，请先删除或移动子栏目。");
 		}
-		sqlService.delete(siteColumn);
+		boolean standalone = SiteColumn.isStandalonePage(siteColumn.getType());
+		String name = standalone ? TemplateCMS.standalonePageName(site, id, siteColumn.getCodeName()) : null;
+		// 事务服务返回时数据库已经提交，此后才刷新缓存和操作已发布的文件。
+		Map<Integer, String> pages = siteColumnService.deleteColumn(siteColumn);
 		if (Func.isCMS(site)) {
-			siteColumnService.deleteSiteColumnByCache(siteColumn.getId());
+			siteColumnService.deleteSiteColumnByCache(id);
 		}
-
-		ActionLogUtil.insertUpdateDatabase(request, siteColumn.getId(), "删除栏目", siteColumn.getName());
-		
-		return success();
+		NewsVO result = new NewsVO();
+		if (standalone || SiteColumn.isInformationList(siteColumn.getType())) {
+			newsService.updateSiteNewsSize(site.getId());
+			if (standalone) {
+				cleanColumnPage(site, siteColumn, name, "栏目已删除", result);
+			} else {
+				NewsFileUtil.queueColumn(site, id, pages);
+			}
+		}
+		ActionLogUtil.insertUpdateDatabase(request, id, "删除栏目", siteColumn.getName());
+		return result;
 	}
 }
