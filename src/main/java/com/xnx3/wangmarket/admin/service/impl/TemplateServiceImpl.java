@@ -834,6 +834,16 @@ public class TemplateServiceImpl implements TemplateService {
 		}
 		
 		//创建TemplatePage模版页
+		// 导入内容写入前一次检查所有待建栏目，允许用户跳过栏目只导入模板。
+		if (copySiteColumn) {
+			for (SiteColumn column : tvo.getSiteColumnList()) {
+				if (com.xnx3.wangmarket.admin.util.SitePageUtil.reservedColumn(column.getCodeName())) {
+					vo.setBaseVO(BaseVO.FAILURE, "模板中的栏目「" + column.getName()
+							+ "」使用了首页保留代码 index，请联系模板制作者修改栏目代码后重新导入。");
+					return vo;
+				}
+			}
+		}
 		for (int i = 0; i < tvo.getTemplatePageList().size(); i++) {
 			com.xnx3.wangmarket.admin.vo.bean.template.TemplatePage templatePageBean = tvo.getTemplatePageList().get(i);
 			TemplatePage ntp = templatePageBean.getTemplatePage();
