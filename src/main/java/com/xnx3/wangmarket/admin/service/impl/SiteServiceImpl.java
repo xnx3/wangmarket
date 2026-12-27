@@ -954,7 +954,12 @@ public class SiteServiceImpl implements SiteService {
 					generateSiteIndex(site);
 				}
 			}else{
-				//新增站点
+				// 取得真实编号后立即建目录，后续初始化页面和附件均写入同一个站点。
+				BaseVO directory = SeparatedSitePublisher.createDirectory(site);
+				if (directory.getResult() != BaseVO.SUCCESS) {
+					baseVO.setBaseVO(BaseVO.FAILURE, directory.getInfo());
+					return baseVO;
+				}
 				
 				if(s.getClient() - Site.CLIENT_CMS == 0){
 					/*
@@ -1151,6 +1156,12 @@ public class SiteServiceImpl implements SiteService {
 					refreshSiteGenerateHtml(request);
 				}
 				
+				// 旧版通用模板初始化期间可能重设二级域名，以最终保存值登记公网入口。
+				BaseVO synced = seoDomainBinding.sync(site, site.getBindDomain(), false);
+				if (synced.getResult() != BaseVO.SUCCESS) {
+					baseVO.setBaseVO(BaseVO.FAILURE, "站点已创建，公网同步失败：" + synced.getInfo());
+					return baseVO;
+				}
 				//刷新增加域名缓存
 				//更新域名服务器
 				MQBean mqBean = new MQBean();
