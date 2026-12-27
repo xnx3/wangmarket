@@ -115,7 +115,7 @@ public class SeoDomainBinding {
 			return "";
 		}
 		String url = address.trim();
-		String host = URI.create(url.contains("://") ? url : "http://" + url).getHost();
+		String host = URI.create(url.startsWith("//") || url.contains("://") ? url : "http://" + url).getHost();
 		if (host == null || host.contains(":") || host.matches("[0-9.]+")) {
 			return "";
 		}
@@ -140,8 +140,13 @@ public class SeoDomainBinding {
 	}
 
 	public BaseVO syncSystem() {
-		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), AttachmentUtil.netUrl(),
-				AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE));
+		boolean local = AttachmentUtil.MODE_LOCAL_FILE.equalsIgnoreCase(SystemUtil.get("ATTACHMENT_FILE_MODE"));
+		// 未初始化的文件组件也会给出默认本地对象，只有明确选择本地存储才修改它。
+		if (local && AttachmentUtil.getStorageMode() instanceof cn.zvo.fileupload.storage.local.LocalStorage) {
+			((cn.zvo.fileupload.storage.local.LocalStorage) AttachmentUtil.getStorageMode()).setLocalFilePath("/mnt/wangmarket/");
+		}
+		String url = local ? SystemUtil.get("ATTACHMENT_FILE_URL") : AttachmentUtil.netUrl();
+		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), url, local);
 		return send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute);
 	}
 

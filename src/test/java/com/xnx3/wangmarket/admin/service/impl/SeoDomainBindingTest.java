@@ -56,7 +56,7 @@ public class SeoDomainBindingTest {
 	@Test
 	public void distinguishesAdminAndLocalAttachmentHostsFromCloudOrigin() {
 		assertTrue(SeoDomainBinding.systemRecord("http://127.0.0.1:80", "http://127.0.0.1/", true).isEmpty());
-		JSONObject local = SeoDomainBinding.systemRecord("http://Admin.Example:8090/", "http://cdn.example/", true);
+		JSONObject local = SeoDomainBinding.systemRecord("http://Admin.Example:8090/", "//cdn.example/", true);
 		assertEquals("admin.example", local.getString("admin"));
 		assertEquals("cdn.example", local.getString("attachments"));
 		assertFalse(SeoDomainBinding.systemRecord("admin.example", "https://admin.example/", true).has("attachments"));
