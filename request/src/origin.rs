@@ -30,16 +30,17 @@ pub struct Origin {
 }
 
 impl Origin {
-    pub fn new() -> Self {
+    pub fn new() -> io::Result<Self> {
         let connector = HttpsConnectorBuilder::new()
-            .with_webpki_roots()
+            .with_provider_and_webpki_roots(rustls::crypto::ring::default_provider())
+            .map_err(io::Error::other)?
             .https_or_http()
             .enable_http1()
             .build();
-        Self {
+        Ok(Self {
             client: Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector),
             misses: Mutex::new(HashMap::new()),
-        }
+        })
     }
 
     /// 只传递已解码并通过路径检查的页面名称，浏览器的 Cookie、查询和 Range 均不带到云端。

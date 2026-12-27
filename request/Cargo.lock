@@ -549,6 +549,7 @@ dependencies = [
  "mime_guess",
  "percent-encoding",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
