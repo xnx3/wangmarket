@@ -91,7 +91,7 @@
 			} else if (testOnly) {
 				feedback.textContent = result.info;
 			} else {
-				location.href = 'selectAttachment.do';
+				location.href = data.mode === 'separated' ? 'adminAccess.do' : 'selectAttachment.do';
 				return;
 			}
 		} catch (error) {

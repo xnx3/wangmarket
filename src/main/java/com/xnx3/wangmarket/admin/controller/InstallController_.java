@@ -124,9 +124,43 @@ public class InstallController_ extends BaseController {
 		}
 		try {
 			config.save();
+			request.getSession().removeAttribute("directAdmin");
 			return success();
 		} catch (IOException e) {
 			return error("保存部署配置失败，请确认 application.properties 所在目录可写后重试");
+		}
+	}
+
+	/** 分离部署确认网站服务器后再设置后台访问方式。重新选择服务器时清除上次选择。 */
+	@RequestMapping(value = "/adminAccess${url.suffix}", method = RequestMethod.GET)
+	public String adminAccess(Model model) {
+		if (!"true".equals(SystemUtil.get("IW_AUTO_INSTALL_USE")) || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
+			return error(model, jinzhianzhuang, "login.do");
+		}
+		model.addAttribute("websiteHost", PublishUtil.getConfig().host);
+		return "/install/adminAccess";
+	}
+
+	@RequestMapping(value = "/adminAccess${url.suffix}", method = RequestMethod.POST)
+	@ResponseBody
+	public synchronized BaseVO adminAccess(HttpServletRequest request, @RequestParam("mode") String mode,
+			@RequestParam(value = "target", defaultValue = "") String target) {
+		if (!"true".equals(SystemUtil.get("IW_AUTO_INSTALL_USE")) || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
+			return error(jinzhianzhuang);
+		}
+		boolean direct = "direct".equals(mode);
+		if (!direct && (!"public".equals(mode) || target.trim().isEmpty())) {
+			return error("请选择后台访问方式并填写转发地址");
+		}
+		try {
+			SiteRequestInstaller.configureAdmin(direct ? "" : target.trim());
+			request.getSession().setAttribute("directAdmin", direct);
+			return success();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return error("设置后台访问方式已中断，请重试");
+		} catch (IOException | JSchException e) {
+			return error(e.getMessage());
 		}
 	}
 

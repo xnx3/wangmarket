@@ -57,6 +57,32 @@ public final class SiteRequestInstaller {
 		return port;
 	}
 
+	/** 安装页仅提交目标主机和端口，使用标准输入传输，远程脚本中的命令固定。 */
+	public static void configureAdmin(String target) throws IOException, JSchException, InterruptedException {
+		if (!target.isEmpty()) {
+			validateAdminTarget(target);
+		}
+		String script = "set -eu\ncd /mnt/wangmarket\n"
+				+ "tmp=$(mktemp .admin.XXXXXX)\ntrap 'rm -f -- \"$tmp\"' EXIT\n"
+				+ "sed '/^[[:space:]]*server[.]admin[.]domain[[:space:]]*=/d' config.properties > \"$tmp\"\n"
+				+ "printf '\\nserver.admin.domain=%s\\n' '" + target + "' >> \"$tmp\"\n"
+				+ "chmod --reference=config.properties \"$tmp\"\nchown --reference=config.properties \"$tmp\"\n"
+				+ "cp -p config.properties \"$tmp.old\"\nmv -f \"$tmp\" config.properties\n"
+				+ "if ! ./start-site-request.sh; then mv -f \"$tmp.old\" config.properties; ./start-site-request.sh; exit 1; fi\n"
+				+ "rm -f -- \"$tmp.old\"\n";
+		SeparatedSitePublisher.runRemoteCommand("/bin/sh -s", "设置管理后台转发", script.getBytes(StandardCharsets.UTF_8));
+	}
+
+	static void validateAdminTarget(String target) throws IOException {
+		if (!target.matches("[a-zA-Z0-9.-]+:[0-9]{1,5}")) {
+			throw new IOException("请填写网站服务器可连接的后台地址和端口，例如 192.168.1.20:8085");
+		}
+		java.net.URI address = java.net.URI.create("http://" + target);
+		if (address.getHost() == null || address.getPort() < 1 || address.getPort() > 65535) {
+			throw new IOException("后台地址或端口无效");
+		}
+	}
+
 	private SiteRequestInstaller() {
 	}
 

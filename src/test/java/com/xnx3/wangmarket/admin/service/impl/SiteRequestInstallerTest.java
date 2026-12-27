@@ -12,6 +12,15 @@ import com.xnx3.wangmarket.system.PublishUtil;
 
 public class SiteRequestInstallerTest {
 	@Test
+	public void adminTargetIsOnlyAHostAndPort() throws IOException {
+		SiteRequestInstaller.validateAdminTarget("192.168.1.20:8085");
+		SiteRequestInstaller.validateAdminTarget("internal.example:80");
+		for (String value : new String[] {"host:0", "host:65536", "host:80/path", "http://a:80", "host:80\\n"}) {
+			assertThrows(IOException.class, () -> SiteRequestInstaller.validateAdminTarget(value));
+		}
+	}
+
+	@Test
 	public void publicPortIsIndependentOfTheSshPort() throws IOException {
 		assertEquals(8090, SiteRequestInstaller.parseWebsitePort(" 8090 "));
 		for (String invalid : new String[] {"", "-1", "65536", "0", "host:80"}) {
