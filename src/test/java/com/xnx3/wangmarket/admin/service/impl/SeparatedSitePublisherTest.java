@@ -81,12 +81,12 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
-	public void requiresABoundDomainBeforeGeneratingOrChoosingAPublishDirectory() throws Exception {
+	public void domainIsRequiredOnlyForGeneration() throws Exception {
 		Site site = new Site();
 		site.setId(14);
 		for (String domain : new String[] {null, "", " "}) {
 			site.setBindDomain(domain);
-			assertThrows(IOException.class, () -> SeparatedSitePublisher.deploymentDirectory(site));
+			assertEquals("/mnt/wangmarket/site/14", SeparatedSitePublisher.deploymentDirectory(site));
 			BaseVO result = SeparatedSitePublisher.publish(site, output -> {
 				throw new AssertionError("未绑定域名时不应开始生成");
 			});
@@ -94,7 +94,7 @@ public class SeparatedSitePublisherTest {
 			assertTrue(result.getInfo().contains("先绑定有效域名，再生成整站"));
 		}
 		site.setBindDomain(" EXAMPLE.COM ");
-		assertEquals("/mnt/web/example.com", SeparatedSitePublisher.deploymentDirectory(site));
+		assertEquals("/mnt/wangmarket/site/14", SeparatedSitePublisher.deploymentDirectory(site));
 	}
 
 	@Test
@@ -102,7 +102,7 @@ public class SeparatedSitePublisherTest {
 		Site site = new Site();
 		site.setId(14);
 		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "42.html", path ->
-				assertEquals("/mnt/web/14/42.html", path));
+				assertEquals("/mnt/wangmarket/site/14/42.html", path));
 		assertEquals(BaseVO.SUCCESS, result.getResult());
 	}
 
@@ -110,8 +110,8 @@ public class SeparatedSitePublisherTest {
 	public void uploadsTheSiteMapToThePublishedDirectoryAndStopsAfterSuccess() {
 		AtomicInteger attempts = new AtomicInteger();
 		String sitemap = "<urlset><!-- 站点地图 --></urlset>";
-		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com", (content, path) -> {
-			assertEquals("/mnt/web/example.com/sitemap.xml", path);
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/wangmarket/site/14", (content, path) -> {
+			assertEquals("/mnt/wangmarket/site/14/sitemap.xml", path);
 			assertEquals(sitemap, new String(content, StandardCharsets.UTF_8));
 			if (attempts.incrementAndGet() == 1) {
 				throw new IOException("连接中断");
@@ -134,9 +134,9 @@ public class SeparatedSitePublisherTest {
 			FileUploadUtil.fileupload = original;
 		}
 		// 模拟整站发布后切换为远程写入器，沿用 sitemap 插件调用的写文件入口。
-		template.setGenerateHtmlInterface(SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com",
+		template.setGenerateHtmlInterface(SeparatedSitePublisher.publishedFileWriter("/mnt/wangmarket/site/14",
 				(content, path) -> {
-					assertEquals("/mnt/web/example.com/sitemap.xml", path);
+					assertEquals("/mnt/wangmarket/site/14/sitemap.xml", path);
 					throw new IOException("传输失败 " + attempts.incrementAndGet());
 				}));
 
@@ -149,19 +149,20 @@ public class SeparatedSitePublisherTest {
 
 	@Test
 	public void rejectsAPluginPathOutsideThePublishedDirectoryBeforeUpload() {
-		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/web/example.com", (content, path) -> {
+		GenerateHtmlInterface writer = SeparatedSitePublisher.publishedFileWriter("/mnt/wangmarket/site/14", (content, path) -> {
 			throw new AssertionError("路径无效时不应尝试上传");
 		});
 		assertEquals(BaseVO.FAILURE, writer.putStringFile("<urlset/>", "../sitemap.xml").getResult());
 	}
 
 	@Test
-	public void deletesTheActualHtmlFilenameUnderTheBoundDomain() {
+	public void deletesTheActualHtmlFilenameUnderTheSiteId() {
 		Site site = new Site();
+		site.setId(14);
 		site.setBindDomain("Example.COM");
 		AtomicInteger deletes = new AtomicInteger();
 		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "custom-article.html", path -> {
-			assertEquals("/mnt/web/example.com/custom-article.html", path);
+			assertEquals("/mnt/wangmarket/site/14/custom-article.html", path);
 			deletes.incrementAndGet();
 		});
 		assertEquals(BaseVO.SUCCESS, result.getResult());
@@ -171,6 +172,7 @@ public class SeparatedSitePublisherTest {
 	@Test
 	public void treatsAnAlreadyMissingPageAsCleanedUp() {
 		Site site = new Site();
+		site.setId(14);
 		site.setBindDomain("example.com");
 		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "42.html", path -> {
 			throw new SftpException(ChannelSftp.SSH_FX_NO_SUCH_FILE, "No such file");
@@ -181,6 +183,7 @@ public class SeparatedSitePublisherTest {
 	@Test
 	public void reportsTheReasonWhenSftpCannotDeleteThePage() {
 		Site site = new Site();
+		site.setId(14);
 		site.setBindDomain("example.com");
 		BaseVO result = SeparatedSitePublisher.deletePublishedPage(site, "42.html", path -> {
 			throw new SftpException(ChannelSftp.SSH_FX_PERMISSION_DENIED, "Permission denied");
@@ -193,12 +196,13 @@ public class SeparatedSitePublisherTest {
 	@Test
 	public void rejectsUnsafePageTargetsBeforeConnecting() {
 		SeparatedSitePublisher.RemoteFileDelete delete = path -> {
-			throw new AssertionError("域名或文件名无效时不应删除远程文件");
+			throw new AssertionError("编号或文件名无效时不应删除远程文件");
 		};
 		Site site = new Site();
 		site.setBindDomain("../other-site");
 		assertEquals(BaseVO.FAILURE, SeparatedSitePublisher.deletePublishedPage(site, "42.html", delete).getResult());
 
+		site.setId(14);
 		site.setBindDomain("example.com");
 		for (String filename : new String[] {"../42.html", "nested/42.html", "*.html", "sitemap.xml"}) {
 			assertEquals(BaseVO.FAILURE, SeparatedSitePublisher.deletePublishedPage(site, filename, delete).getResult());
@@ -206,13 +210,13 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
-	public void syncsNewImagesUnderTheBoundDomainAndKeepsTheLocalFile() throws Exception {
+	public void syncsNewImagesUnderTheSiteIdAndKeepsTheLocalFile() throws Exception {
 		String path = "site/14/news/20261212/插图.png";
 		Path source = writeNewsImage(path);
 		String url = SeparatedSitePublisher.syncUploadedAttachment(attachmentSite(), localRoot(), path, AttachmentType.IMAGE,
 				(file, siteRoot, relativePath) -> {
 					assertEquals(source, file);
-					assertEquals("/mnt/web/example.com", siteRoot);
+					assertEquals("/mnt/wangmarket/site/14", siteRoot);
 					assertEquals("fileupload/news/20261212/插图.png", relativePath);
 				});
 		assertEquals("http://example.com/fileupload/news/20261212/%E6%8F%92%E5%9B%BE.png", url);
@@ -239,7 +243,7 @@ public class SeparatedSitePublisherTest {
 			String url = SeparatedSitePublisher.syncUploadedAttachment(attachmentSite(), localRoot(), path, AttachmentType.IMAGE,
 					(file, root, target) -> {
 						assertEquals(source, file);
-						assertEquals("/mnt/web/example.com", root);
+						assertEquals("/mnt/wangmarket/site/14", root);
 						assertEquals("fileupload/" + name, target);
 					});
 			assertEquals("http://example.com/fileupload/" + name, url);
@@ -261,7 +265,7 @@ public class SeparatedSitePublisherTest {
 		String url = SeparatedSitePublisher.syncUploadedAttachment(attachmentSite(), localRoot(), path, type,
 				(file, root, target) -> {
 					assertEquals(source, file);
-					assertEquals("/mnt/web/example.com", root);
+					assertEquals("/mnt/wangmarket/site/14", root);
 					assertEquals("fileupload/news/" + name, target);
 				});
 		assertEquals("http://example.com/fileupload/news/" + name, java.net.URLDecoder.decode(url, "UTF-8"));

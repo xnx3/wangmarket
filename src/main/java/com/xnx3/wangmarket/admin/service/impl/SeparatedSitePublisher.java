@@ -53,9 +53,8 @@ import cn.zvo.fileupload.storage.local.LocalStorage;
  */
 public final class SeparatedSitePublisher {
 	private static final Logger LOGGER = Logger.getLogger(SeparatedSitePublisher.class.getName());
-	static final String WEB_ROOT = "/mnt/web/";
+	static final String WEB_ROOT = "/mnt/wangmarket/site/";
 	// 兼容升级前已生成的页面，旧目录只用于首次绑定和文章清理。
-	static final String LEGACY_DRAFT_ROOT = "/mnt/wangmarket-drafts/";
 	private static final String ARCHIVE_NAME = "html.zip";
 	static final int CONNECT_TIMEOUT = 15_000;
 	private static final int COMMAND_TIMEOUT = 120_000;
@@ -116,13 +115,34 @@ public final class SeparatedSitePublisher {
 		}
 	}
 
-	/** SEO 整站及单页操作只使用已绑定的域名目录。 */
+	/** 网站文件始终归属编号目录。解绑最后一个域名后仍允许清理已发布的页面。 */
 	static String deploymentDirectory(Site site) throws IOException {
-		String domainError = PublishUtil.getDomainError(site, "操作公网文件");
-		if (domainError != null) {
-			throw new IOException(domainError);
+		if (site.getId() == null || site.getId() <= 0) {
+			throw new IOException("站点编号无效");
 		}
-		return WEB_ROOT + DomainUtil.normalizeBindDomain(site.getBindDomain());
+		return WEB_ROOT + site.getId();
+	}
+
+	/** 只创建缺少的目录，重复建站或补建时保留原文件。 */
+	static BaseVO createDirectory(Site site) {
+		try {
+			String target = deploymentDirectory(site);
+			if (PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO) {
+				runRemoteCommand("mkdir -p -- " + target + " && test ! -L " + target + " && test -w " + target,
+						"创建网站目录 " + target, new byte[0]);
+			} else {
+				Path directory = Files.createDirectories(new File(target).toPath());
+				if (Files.isSymbolicLink(directory) || !Files.isWritable(directory)) {
+					throw new IOException("网站目录不可写或为符号链接：" + target);
+				}
+			}
+			return BaseVO.success();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return BaseVO.failure("创建网站目录已中断");
+		} catch (IOException | JSchException e) {
+			return BaseVO.failure("创建网站目录失败：" + HtmlUtils.htmlEscape(String.valueOf(e.getMessage())));
+		}
 	}
 
 	private static void checkCurrentTarget(int siteId, String target) throws IOException {
@@ -143,10 +163,6 @@ public final class SeparatedSitePublisher {
 		return target.substring(0, separator + 1) + "." + target.substring(separator + 1) + ".publish.lock";
 	}
 
-	/** 旧版本曾允许纯数字域名，避免编号目录覆盖这种已上线的站点。 */
-	static boolean isBoundNumericDomain(int siteId) {
-		return SpringUtil.getSqlService().count("site", "WHERE TRIM(bind_domain) = '" + siteId + "'") > 0;
-	}
 
 	/** 写出页面时沿用整站生成的路径规则，保留模板原本的 UTF-8 内容。 */
 	static BaseVO writePage(Path pages, String text, String path) {
@@ -175,7 +191,7 @@ public final class SeparatedSitePublisher {
 
 	private static void deploy(Session session, String target, Path archive)
 			throws IOException, JSchException, SftpException, InterruptedException {
-		// 域名已由 DomainUtil 校验。临时目录名由服务端生成，避免两次发布共用上传文件。
+		// 临时目录名由服务端生成，避免两次发布共用上传文件。
 		String staging = WEB_ROOT + ".wangmarket-publish-" + UUID.randomUUID();
 		String remoteArchive = staging + "/" + ARCHIVE_NAME;
 
@@ -188,10 +204,10 @@ public final class SeparatedSitePublisher {
 				// 沿用 SEO 的覆盖发布语义，保留站点目录中已上传的附件。
 				run(session, "unzip -oq " + remoteArchive + " -d " + staging + "/pages"
 						+ " && test -f " + staging + "/pages/index.html"
-						// 站点目录由绑定流程创建。已被换绑改名的目录不可由旧发布任务重建。
+						// 创建站点时已建立编号目录，分离部署升级旧站也可能尚未建立。
 						+ " && flock -w 60 " + publishLock(target) + " /bin/sh -c '"
-						+ "if [ ! -d " + target + " ] || [ -L " + target + " ]; then "
-						+ "echo \"站点目录无效或已更换域名，请检查绑定后重新生成整站\" >&2; exit 1; fi; "
+						+ "if ! mkdir -p -- " + target + " || [ -L " + target + " ]; then "
+						+ "echo \"站点目录无效，请检查目录权限\" >&2; exit 1; fi; "
 						+ "cp -r -- " + staging + "/pages/. " + target + "/'",
 						"解包并部署网站");
 			} finally {
@@ -271,48 +287,7 @@ public final class SeparatedSitePublisher {
 
 	/** 删除当前发布目录中的单个 HTML 页面。文件已不存在时视为清理完成。 */
 	public static BaseVO deletePublishedPage(Site site, String filename) {
-		RemoteFileDelete delete = path -> withPublishedSftp(channel -> channel.rm(path));
-		if (site.getId() == null || site.getId() <= 0) {
-			return deletePublishedPage(site, filename, delete);
-		}
-		synchronized (siteLock(site.getId())) {
-			// 删除期间若已完成绑定，按数据库中最新的域名清理改名后的目录。
-			Site currentSite = SpringUtil.getSqlService().findById(Site.class, site.getId());
-			if (currentSite == null || PublishUtil.getPublishType(currentSite) != PublishUtil.TYPE_SEO) {
-				return BaseVO.failure("站点发布配置已变更，请重新清理页面");
-			}
-			if (!"".equals(DomainUtil.normalizeBindDomain(currentSite.getBindDomain()))) {
-				return deletePublishedPage(currentSite, filename, delete);
-			}
-			if (isBoundNumericDomain(site.getId())) {
-				return BaseVO.failure("站点编号与已有的绑定域名冲突，请管理员检查");
-			}
-			return deletePublishedPage(currentSite, filename, path -> withPublishedSftp(channel -> {
-				try {
-					channel.rm(path);
-				} catch (SftpException e) {
-					if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) {
-						throw e;
-					}
-					// 只在新目录还未建立时访问旧结果。已有新整站时以新结果为准。
-					if (!remoteDirectoryExists(channel, WEB_ROOT + site.getId())) {
-						channel.rm(LEGACY_DRAFT_ROOT + site.getId() + "/" + filename);
-					}
-				}
-			}));
-		}
-	}
-
-	private static boolean remoteDirectoryExists(ChannelSftp channel, String path) throws SftpException {
-		try {
-			channel.lstat(path);
-			return true;
-		} catch (SftpException e) {
-			if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) {
-				return false;
-			}
-			throw e;
-		}
+		return deletePublishedPage(site, filename, path -> withPublishedSftp(channel -> channel.rm(path)));
 	}
 
 	static BaseVO deletePublishedPage(Site site, String filename, RemoteFileDelete delete) {
@@ -324,17 +299,7 @@ public final class SeparatedSitePublisher {
 			return BaseVO.failure("公网页面清理只接受单个 .html 文件名");
 		}
 		try {
-			// 旧版编号目录仍可能在首次绑定时上线，删除文章时需要清理它的旧页面。
-			String target;
-			if ("".equals(DomainUtil.normalizeBindDomain(site.getBindDomain()))) {
-				if (site.getId() == null || site.getId() <= 0) {
-					return BaseVO.success();
-				}
-				target = WEB_ROOT + site.getId();
-			} else {
-				target = deploymentDirectory(site);
-			}
-			delete.remove(target + "/" + filename);
+			delete.remove(deploymentDirectory(site) + "/" + filename);
 			return BaseVO.success();
 		} catch (IOException | JSchException | SftpException e) {
 			// 补删或重复清理同一页面时，服务端可能返回文件不存在。
@@ -462,7 +427,7 @@ public final class SeparatedSitePublisher {
 		checkImage(source, type == AttachmentType.IMAGE);
 		String relativePath = "fileupload/" + path;
 		try {
-			upload.put(source, WEB_ROOT + domain, relativePath);
+			upload.put(source, deploymentDirectory(site), relativePath);
 		} catch (IOException | JSchException | SftpException e) {
 			LOGGER.log(Level.WARNING, "站点 " + site.getId() + " 公网附件同步失败：" + relativePath, e);
 			String reason = e.getMessage();
