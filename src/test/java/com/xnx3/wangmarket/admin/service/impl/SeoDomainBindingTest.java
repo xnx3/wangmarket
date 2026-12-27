@@ -26,90 +26,83 @@ public class SeoDomainBindingTest {
 		site.setId(42);
 		site.setState(Site.STATE_FREEZE);
 		site.setExpiretime(1800000000);
-		assertTrue(SeoDomainBinding.siteRecord(site, "example.com", Collections.emptyList()).getBoolean("frozen"));
+		assertTrue(SeoDomainBinding.siteRecord(site, "example.com", null, Collections.emptyList()).getBoolean("frozen"));
 
 		// 续费只延长有效期，公网记录仍应保留管理员设置的冻结状态和附加域名。
 		site.setExpiretime(1831622400);
-		JSONObject renewed = SeoDomainBinding.siteRecord(site, "example.com", Collections.singletonList("www.example.com"));
+		JSONObject renewed = SeoDomainBinding.siteRecord(site, "example.com", null, Collections.singletonList("www.example.com"));
 		assertTrue(renewed.getBoolean("frozen"));
 		assertEquals(1831622400, renewed.getInt("expires_at"));
-		assertEquals(Collections.singletonList("www.example.com"), renewed.getJSONArray("aliases"));
+		assertEquals(Arrays.asList("example.com", "www.example.com"), renewed.getJSONArray("domains"));
 
 		site.setState(Site.STATE_NORMAL);
-		JSONObject unfrozen = SeoDomainBinding.siteRecord(site, "example.com", Collections.singletonList("www.example.com"));
+		JSONObject unfrozen = SeoDomainBinding.siteRecord(site, "example.com", null, Collections.singletonList("www.example.com"));
 		assertFalse(unfrozen.getBoolean("frozen"));
 		assertEquals(renewed.getInt("expires_at"), unfrozen.getInt("expires_at"));
 	}
 
 	@Test
-	public void bindSendsNormalizedAliasesAndStateThroughStdin() {
+	public void unbindingPreservesAssignedAndAdditionalDomainsUntilTheLastOneIsGone() {
 		Site site = new Site();
 		site.setId(42);
-		site.setState(Site.STATE_FREEZE);
-		site.setExpiretime(1234);
-		JSONObject record = SeoDomainBinding.siteRecord(site, "new.example", Arrays.asList(
-				" WWW.Example.COM. ", "www.example.com", "new.example"));
-		BaseVO result = SeoDomainBinding.bind(record, " OLD.example ", (command, step, bytes) -> {
-			assertEquals("/mnt/wangmarket/site-request site bind", command);
-			JSONObject payload = JSONObject.fromObject(new String(bytes, StandardCharsets.UTF_8));
-			assertEquals("old.example", payload.getString("previous"));
-			JSONObject actual = payload.getJSONObject("site");
-			assertEquals(42, actual.getInt("id"));
-			assertEquals("new.example", actual.getString("domain"));
-			assertEquals(Collections.singletonList("www.example.com"), actual.getJSONArray("aliases"));
-			assertTrue(actual.getBoolean("frozen"));
-			assertEquals(1234, actual.getInt("expires_at"));
-		});
-		assertEquals(BaseVO.SUCCESS, result.getResult());
+		site.setDomain("s42");
+		JSONObject record = SeoDomainBinding.siteRecord(site, "", "one.test,two.test",
+				Arrays.asList(" WWW.Example.COM. ", "www.example.com", "s42.one.test"));
+		assertEquals(Arrays.asList("s42.one.test", "s42.two.test", "www.example.com"), record.getJSONArray("domains"));
+		assertTrue(SeoDomainBinding.siteRecord(site, "", "", Collections.emptyList()).getJSONArray("domains").isEmpty());
+		assertFalse(record.has("full_site_published"));
 	}
 
 	@Test
-	public void bindRequiresSiteIdAndReportsRemoteFailure() {
-		Site site = new Site();
-		JSONObject unregistered = SeoDomainBinding.siteRecord(site, "new.example", Collections.emptyList());
-		assertEquals(BaseVO.FAILURE, SeoDomainBinding.bind(unregistered, "", (command, step, input) -> {
-			fail("未保存的站点不能调用远端命令");
-		}).getResult());
+	public void distinguishesAdminAndLocalAttachmentHostsFromCloudOrigin() {
+		assertTrue(SeoDomainBinding.systemRecord("http://127.0.0.1:80", "http://127.0.0.1/", true).isEmpty());
+		JSONObject local = SeoDomainBinding.systemRecord("http://Admin.Example:8090/", "http://cdn.example/", true);
+		assertEquals("admin.example", local.getString("admin"));
+		assertEquals("cdn.example", local.getString("attachments"));
+		assertFalse(SeoDomainBinding.systemRecord("admin.example", "https://admin.example/", true).has("attachments"));
+		String origin = "https://cdn.example:9090/resources/";
+		JSONObject cloud = SeoDomainBinding.systemRecord("admin.example", origin, false);
+		assertEquals(origin, cloud.getString("origin"));
+		assertFalse(cloud.has("attachments"));
+	}
 
-		site.setId(42);
-		site.setExpiretime(-1);
-		JSONObject record = SeoDomainBinding.siteRecord(site, "new.example", Collections.emptyList());
-		assertEquals(0, record.getInt("expires_at"));
-		assertFalse(record.getBoolean("frozen"));
-		BaseVO result = SeoDomainBinding.bind(record, "", (command, step, input) -> {
-			JSONObject payload = JSONObject.fromObject(new String(input, StandardCharsets.UTF_8));
-			assertTrue(payload.opt("previous") == null || payload.opt("previous") instanceof net.sf.json.JSONNull);
+	@Test
+	public void batchesIncludeSocketEnvelopeAndDefaultPublicationFlag() {
+		java.util.List<String> records = new java.util.ArrayList<>();
+		for (int id = 1; id <= 1000; id++) {
+			Site site = new Site();
+			site.setId(id);
+			records.add(SeoDomainBinding.siteRecord(site, id + ".example", "", Collections.emptyList()).toString());
+		}
+		for (int limit : new int[] {8 * 1024 * 1024, 1024}) {
+			java.util.List<Integer> ids = new java.util.ArrayList<>();
+			BaseVO result = SeoDomainBinding.importSites(records, limit, (command, step, bytes) -> {
+				assertEquals("/mnt/wangmarket/site-request site import", command);
+				net.sf.json.JSONArray batch = net.sf.json.JSONArray.fromObject(new String(bytes, StandardCharsets.UTF_8));
+				if (limit > 1024) {
+					assertEquals(1000, batch.size());
+				}
+				for (int i = 0; i < batch.size(); i++) {
+					JSONObject record = batch.getJSONObject(i);
+					ids.add(record.getInt("id"));
+					record.put("full_site_published", false);
+				}
+				String wire = "{\"operation\":\"import\",\"sites\":" + batch + "}";
+				assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= limit);
+			});
+			assertEquals(BaseVO.SUCCESS, result.getResult());
+			assertEquals(1000, ids.size());
+			for (int i = 0; i < ids.size(); i++) {
+				assertEquals(i + 1, ids.get(i).intValue());
+			}
+		}
+		assertEquals(BaseVO.FAILURE, SeoDomainBinding.importSites(records, 32, (command, step, input) -> {
+			fail("单条过大不能截断发送");
+		}).getResult());
+		BaseVO failure = SeoDomainBinding.importSites(records, 1024, (command, step, input) -> {
 			throw new IOException("域名 <已绑定>");
 		});
-		assertEquals(BaseVO.FAILURE, result.getResult());
-		assertTrue(result.getInfo().contains("&lt;已绑定&gt;"));
-	}
-
-	@Test
-	public void unbindRequiresExplicitConfirmationOfTheCurrentPrimaryDomain() {
-		for (String confirmed : new String[] {null, "", " ", "previous.example"}) {
-			BaseVO result = SeoDomainBinding.unbind(42, "current.example", confirmed, (command, step, input) -> {
-				fail("未确认或主域名已变更时不能调用发布机");
-			});
-			assertEquals(BaseVO.FAILURE, result.getResult());
-		}
-	}
-
-	@Test
-	public void unbindSendsCurrentSiteAndDomainAndReportsRemoteFailure() {
-		BaseVO result = SeoDomainBinding.unbind(42, " Current.example ", "current.example", (command, step, input) -> {
-			assertEquals("/mnt/wangmarket/site-request site unbind", command);
-			JSONObject payload = JSONObject.fromObject(new String(input, StandardCharsets.UTF_8));
-			assertEquals(42, payload.getInt("id"));
-			assertEquals("current.example", payload.getString("domain"));
-		});
-		assertEquals(BaseVO.SUCCESS, result.getResult());
-
-		BaseVO failure = SeoDomainBinding.unbind(42, "current.example", "current.example", (command, step, input) -> {
-			throw new IOException("站点目录正在发布");
-		});
-		assertEquals(BaseVO.FAILURE, failure.getResult());
-		assertTrue(failure.getInfo().contains("站点目录正在发布"));
+		assertTrue(failure.getInfo().contains("&lt;已绑定&gt;"));
 	}
 
 	@Test

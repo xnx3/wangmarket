@@ -1,17 +1,16 @@
 package com.xnx3.wangmarket.admin.service.impl;
 
 import java.io.IOException;
-import java.net.IDN;
+import java.io.OutputStream;
+import java.net.URI;
+import java.util.concurrent.TimeUnit;
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -23,6 +22,9 @@ import org.springframework.web.util.HtmlUtils;
 import com.jcraft.jsch.JSchException;
 import com.xnx3.j2ee.service.SqlService;
 import com.xnx3.j2ee.vo.BaseVO;
+import com.xnx3.j2ee.util.AttachmentUtil;
+import com.xnx3.j2ee.util.SystemUtil;
+import org.springframework.util.StreamUtils;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.system.PublishUtil;
@@ -30,7 +32,7 @@ import com.xnx3.wangmarket.system.PublishUtil;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 
-/** SEO 公网访问记录。后台数据库提供域名和有效期，发布机负责目录改名及原子更新。 */
+/** 站点与系统入口统一从数据库同步。同机和分离部署共用管理命令及标准输入格式。 */
 @Service
 public class SeoDomainBinding {
 
@@ -46,88 +48,155 @@ public class SeoDomainBinding {
 		this.jdbcTemplate = jdbcTemplate;
 	}
 
-	/** 首次绑定和换绑都由 Rust 同时处理目录与访问记录，成功后后台再保存新主域名。 */
-	BaseVO bind(Site site, String oldDomain, String domain) {
+	/** 只允许固定的管理子命令，所有来自用户的数据都经标准输入传递。 */
+	private static void execute(String command, String step, byte[] input)
+			throws IOException, JSchException, InterruptedException {
+		if (PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO) {
+			SeparatedSitePublisher.runRemoteCommand(command, step, input);
+			return;
+		}
+		Process process = new ProcessBuilder(command.split(" ")).redirectErrorStream(true).start();
 		try {
-			BaseVO validation = validateAdditionalDomain(domain, site.getId());
-			if (validation.getResult() != BaseVO.SUCCESS) {
-				return validation;
+			try (OutputStream stdin = process.getOutputStream()) {
+				stdin.write(input);
 			}
-			JSONObject record = siteRecord(site, domain, aliases(site.getId()));
-			return bind(record, oldDomain, SeparatedSitePublisher::runRemoteCommand);
-		} catch (RuntimeException e) {
-			LOGGER.log(Level.WARNING, "读取 SEO 域名绑定信息失败，站点 " + site.getId(), e);
-			return BaseVO.failure("读取 SEO 域名绑定信息失败，请查看后台日志");
+			// 本地管理命令只输出成功标记或错误原因。超时时终止子进程，避免一直占用请求线程。
+			if (!process.waitFor(120, TimeUnit.SECONDS)) {
+				throw new IOException(step + "超时");
+			}
+			if (process.exitValue() != 0) {
+				throw new IOException(step + "失败：" + StreamUtils.copyToString(process.getInputStream(), StandardCharsets.UTF_8));
+			}
+		} finally {
+			process.getInputStream().close();
+			process.destroyForcibly();
 		}
 	}
 
-	static BaseVO bind(JSONObject record, String oldDomain, RemoteCommand remote) {
-		String domain = record.getString("domain");
-		String previous = DomainUtil.normalizeBindDomain(oldDomain);
-		if (record.getInt("id") <= 0 || domain.isEmpty() || domain.matches("[0-9]+") || previous == null) {
-			return BaseVO.failure("请先保存站点，并填写有效的非纯数字绑定域名");
-		}
-		JSONObject payload = new JSONObject();
-		payload.put("site", record);
-		payload.put("previous", previous.isEmpty() ? null : previous);
-		return send("bind", payload.toString(), "配置 SEO 发布机域名 " + domain, remote);
-	}
-
-	/** 只有用户确认的主域名仍属于当前站点时才解绑。附加域名配置留在后台，重绑时随站点一起恢复。 */
-	static BaseVO unbind(int siteId, String oldDomain, String confirmedDomain, RemoteCommand remote) {
-		String domain = DomainUtil.normalizeBindDomain(oldDomain);
-		if (siteId <= 0 || domain == null || domain.isEmpty() || !domain.equals(DomainUtil.normalizeBindDomain(confirmedDomain))) {
-			return BaseVO.failure("请在绑定域名窗口核对当前主域名并确认解绑");
-		}
-		JSONObject payload = new JSONObject();
-		payload.put("id", siteId);
-		payload.put("domain", domain);
-		return send("unbind", payload.toString(), "解除 SEO 发布机域名 " + domain, remote);
-	}
-
-	/** 从数据库重读完整记录。冻结、续期和域名变更共用站点锁，避免较早通知覆盖新状态。 */
+	/** 普通同步不发送整站标记，只有页面全部发布成功才通知 Rust 关闭该站回源。 */
 	public BaseVO sync(int siteId) {
-		if (siteId <= 0 || PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
-			return BaseVO.success();
+		return sync(siteId, false);
+	}
+
+	public BaseVO sync(int siteId, boolean published) {
+		if (siteId <= 0) {
+			return BaseVO.failure("站点编号无效");
 		}
 		synchronized (SeparatedSitePublisher.siteLock(siteId)) {
-			try {
-				Site site = sqlService.findById(Site.class, siteId);
-				if (site == null || PublishUtil.getPublishType(site) != PublishUtil.TYPE_SEO) {
-					return BaseVO.success();
-				}
-				String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
-				if (domain == null || domain.isEmpty()) {
-					return BaseVO.success();
-				}
-				JSONObject record = siteRecord(site, domain, aliases(siteId));
-				return send("sync", record.toString(), "同步 SEO 站点 " + siteId, SeparatedSitePublisher::runRemoteCommand);
-			} catch (RuntimeException e) {
-				LOGGER.log(Level.WARNING, "读取 SEO 公网状态失败，站点 " + siteId, e);
-				return BaseVO.failure("读取 SEO 公网状态失败，请查看后台日志");
-			}
+			Site site = sqlService.findById(Site.class, siteId);
+			return site == null ? BaseVO.failure("站点不存在") : sync(site, site.getBindDomain(), published);
 		}
 	}
 
-	/** 用于导入已有站点。先从后台取完整状态，再在新访问服务启用公网端口前导入。 */
-	public String exportSites() {
-		if (PublishUtil.getPublishType(null) != PublishUtil.TYPE_SEO) {
-			return "[]";
+	BaseVO sync(Site site, String domain, boolean published) {
+		try {
+			JSONObject record = siteRecord(site, domain, SystemUtil.get("AUTO_ASSIGN_DOMAIN"), aliases(site.getId()));
+			if (published) {
+				record.put("full_site_published", true);
+			}
+			return send("sync", record.toString(), "同步站点 " + site.getId(), SeoDomainBinding::execute);
+		} catch (RuntimeException e) {
+			LOGGER.log(Level.WARNING, "读取站点配置失败，站点 " + site.getId(), e);
+			return BaseVO.failure("读取站点配置失败，请查看后台日志");
 		}
+	}
+
+	public BaseVO delete(int siteId) {
+		synchronized (SeparatedSitePublisher.siteLock(siteId)) {
+			JSONObject payload = new JSONObject();
+			payload.put("id", siteId);
+			return send("delete", payload.toString(), "撤销站点 " + siteId, SeoDomainBinding::execute);
+		}
+	}
+
+	/** IP 由代理直接识别。仅独立的本地附件域名参与入站分流。 */
+	static String host(String address) {
+		if (address == null || address.trim().isEmpty()) {
+			return "";
+		}
+		String url = address.trim();
+		String host = URI.create(url.contains("://") ? url : "http://" + url).getHost();
+		if (host == null || host.contains(":") || host.matches("[0-9.]+")) {
+			return "";
+		}
+		return host.toLowerCase(java.util.Locale.ROOT).replaceFirst("\\.$", "");
+	}
+
+	static JSONObject systemRecord(String master, String storage, boolean local) {
+		JSONObject data = new JSONObject();
+		String admin = host(master);
+		if (!admin.isEmpty()) {
+			data.put("admin", admin);
+		}
+		if (local) {
+			String attachments = host(storage);
+			if (!attachments.isEmpty() && !attachments.equals(admin)) {
+				data.put("attachments", attachments);
+			}
+		} else if (storage != null && !storage.trim().isEmpty()) {
+			data.put("origin", storage.trim());
+		}
+		return data;
+	}
+
+	public BaseVO syncSystem() {
+		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), AttachmentUtil.netUrl(),
+				AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE));
+		return send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute);
+	}
+
+	public String exportSites() {
+		return "[" + String.join(",", records()) + "]";
+	}
+
+	/** 启动时批量读两张表，避免逐站查询可选插件的附加域名。 */
+	private List<String> records() {
 		Map<Integer, List<String>> allAliases = new HashMap<>();
 		if (hasAliasTable()) {
 			jdbcTemplate.query("SELECT siteid, domain FROM " + ALIAS_TABLE, row -> {
 				allAliases.computeIfAbsent(row.getInt("siteid"), key -> new ArrayList<>()).add(row.getString("domain"));
 			});
 		}
-		JSONArray output = new JSONArray();
+		List<String> output = new ArrayList<>();
+		String assigned = SystemUtil.get("AUTO_ASSIGN_DOMAIN");
 		for (Site site : sqlService.findAll(Site.class)) {
-			String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
-			if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO && domain != null && !domain.isEmpty()) {
-				output.add(siteRecord(site, domain, allAliases.getOrDefault(site.getId(), Collections.emptyList())));
-			}
+			output.add(siteRecord(site, site.getBindDomain(), assigned,
+					allAliases.getOrDefault(site.getId(), Collections.emptyList())).toString());
 		}
-		return output.toString();
+		return output;
+	}
+
+	public BaseVO syncAll() {
+		return importSites(records(), 8 * 1024 * 1024, SeoDomainBinding::execute);
+	}
+
+	/** 以 Rust 序列化到控制套接字的实际字节数分批，计入外层命令和 serde 补全的缺省字段。 */
+	static BaseVO importSites(List<String> records, int limit, RemoteCommand remote) {
+		final int envelope = "{\"operation\":\"import\",\"sites\":[]}".getBytes(StandardCharsets.UTF_8).length;
+		final int defaults = ",\"full_site_published\":false".getBytes(StandardCharsets.UTF_8).length;
+		StringBuilder batch = new StringBuilder();
+		int used = envelope;
+		for (String record : records) {
+			int bytes = record.getBytes(StandardCharsets.UTF_8).length + defaults;
+			if (bytes + envelope > limit) {
+				return BaseVO.failure("单个站点的域名记录超过管理命令容量");
+			}
+			if (batch.length() > 0 && used + 1 + bytes > limit) {
+				BaseVO result = send("import", "[" + batch + "]", "批量同步站点", remote);
+				if (result.getResult() != BaseVO.SUCCESS) {
+					return result;
+				}
+				batch.setLength(0);
+				used = envelope;
+			}
+			if (batch.length() > 0) {
+				batch.append(',');
+				used++;
+			}
+			batch.append(record);
+			used += bytes;
+		}
+		return batch.length() == 0 ? BaseVO.success() : send("import", "[" + batch + "]", "批量同步站点", remote);
 	}
 
 	BaseVO validateAdditionalDomain(String domain, int siteId) {
@@ -158,21 +227,10 @@ public class SeoDomainBinding {
 		}));
 	}
 
-	static JSONObject siteRecord(Site site, String domain, List<String> aliases) {
-		Set<String> normalized = new LinkedHashSet<>();
-		for (String value : aliases) {
-			String alias = IDN.toASCII(value.trim(), IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
-			if (alias.endsWith(".")) {
-				alias = alias.substring(0, alias.length() - 1);
-			}
-			if (!alias.equals(domain)) {
-				normalized.add(alias);
-			}
-		}
+	static JSONObject siteRecord(Site site, String domain, String assigned, List<String> aliases) {
 		JSONObject payload = new JSONObject();
 		payload.put("id", site.getId());
-		payload.put("domain", domain);
-		payload.put("aliases", JSONArray.fromObject(normalized));
+		payload.put("domains", JSONArray.fromObject(DomainUtil.domains(domain, site.getDomain(), assigned, aliases)));
 		payload.put("frozen", Site.STATE_FREEZE.equals(site.getState()));
 		payload.put("expires_at", site.getExpiretime() == null ? 0 : Math.max(0, site.getExpiretime()));
 		return payload;
