@@ -108,9 +108,9 @@ function deleteColumn(siteColumnId, name){
 				parent.msg.success("删除成功");
 				window.location.reload();	//刷新当前页
 		 	}else if(obj.result == '0'){
-		 		parent.msg.success(obj.info);
+				parent.msg.failure(obj.info);
 		 	}else{
-		 		parent.msg.success('操作失败');
+				parent.msg.failure('操作失败');
 		 	}
 		});
 	}, function(){

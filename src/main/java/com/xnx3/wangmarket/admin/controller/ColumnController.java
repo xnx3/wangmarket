@@ -1060,29 +1060,15 @@ public class ColumnController extends BaseController {
 			return error("栏目不属于你，无法删除");
 		}
 		
-		//判断其下是否还有子栏目，如果还有子栏目，则会将其下的所有子栏目一快删除
-		Map<String, Object> parameterMap = new HashMap<String, Object>();
-		parameterMap.put("parentCodeName", siteColumn.getCodeName());
-		List<SiteColumn> subList = sqlService.findByHql("FROM SiteColumn sc WHERE sc.siteid = "+siteColumn.getSiteid()+" AND sc.parentCodeName = :parentCodeName", parameterMap);
-		for (int i = 0; i < subList.size(); i++) {
-			//如果有子栏目，那么删除子栏目
-			sqlService.delete(subList.get(i));
+		// 复用编辑时的父子关系校验，历史父编号与父代码均可识别。
+		if (siteColumnService.hasChildren(siteColumn)) {
+			return error("该栏目下还有子栏目，请先删除或移动子栏目。");
+		}
+		sqlService.delete(siteColumn);
+		if (Func.isCMS(site)) {
+			siteColumnService.deleteSiteColumnByCache(siteColumn.getId());
 		}
 
-		//删除当前要删除的栏目
-		sqlService.delete(siteColumn);
-		
-		//判断一下，如果是CMS模式下，还要将缓存中的栏目删除掉
-		if(Func.isCMS(getSite())){
-			if(subList.size() > 0){
-				//如果有子栏目，那么直接吧全部栏目缓存重新进行缓存
-				siteColumnService.refreshCache();
-			}else{
-				//如果就只有一个栏目，那么直接去掉这一个栏目的缓存即可
-				siteColumnService.deleteSiteColumnByCache(siteColumn.getId());
-			}
-		}
-		
 		ActionLogUtil.insertUpdateDatabase(request, siteColumn.getId(), "删除栏目", siteColumn.getName());
 		
 		return success();
