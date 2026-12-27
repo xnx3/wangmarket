@@ -88,7 +88,7 @@ public class SeoDomainBinding {
 		}
 	}
 
-	BaseVO sync(Site site, String domain, boolean published) {
+	public BaseVO sync(Site site, String domain, boolean published) {
 		try {
 			JSONObject record = siteRecord(site, domain, SystemUtil.get("AUTO_ASSIGN_DOMAIN"), aliases(site.getId()));
 			if (published) {

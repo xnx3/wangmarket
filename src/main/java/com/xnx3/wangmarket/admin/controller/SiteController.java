@@ -312,6 +312,13 @@ public class SiteController extends BaseController {
 		Site site = sqlService.findById(Site.class, getSiteId());
 		String oldDomain = site.getDomain(); 
 		site.setDomain(domain);
+		// 先校验公网域名归属，冲突时保留原二级域名和会话。
+		BaseVO sync = com.xnx3.j2ee.util.SpringUtil.getBean(
+				com.xnx3.wangmarket.admin.service.impl.SeoDomainBinding.class).sync(site, site.getBindDomain(), false);
+		if (sync.getResult() != BaseVO.SUCCESS) {
+			site.setDomain(oldDomain);
+			return sync;
+		}
 		sqlService.save(site);
 		
 		//更新域名服务器
