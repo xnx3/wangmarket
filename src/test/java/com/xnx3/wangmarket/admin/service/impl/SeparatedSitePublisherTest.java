@@ -107,6 +107,27 @@ public class SeparatedSitePublisherTest {
 	}
 
 	@Test
+	public void cloudFailureStopsServerCopyAndSuccessfulCopyPreservesAttachments() throws Exception {
+		GenerateHtmlInterface failed = SeparatedSitePublisher.afterCloud((text, name) -> BaseVO.failure("上传失败"),
+				(text, name) -> { throw new AssertionError("云端失败不应继续写入"); });
+		assertEquals(BaseVO.FAILURE, failed.putStringFile("page", "index.html").getResult());
+		Path pages = Files.createTempDirectory("pages");
+		Path destination = Files.createTempDirectory("published");
+		try {
+			GenerateHtmlInterface writer = SeparatedSitePublisher.afterCloud((text, name) -> BaseVO.success(),
+					(text, name) -> SeparatedSitePublisher.writePage(pages, text, name));
+			assertEquals(BaseVO.SUCCESS, writer.putStringFile("中文", "index.html").getResult());
+			Files.write(destination.resolve("photo.png"), new byte[] {42});
+			SeparatedSitePublisher.copyPages(pages, destination);
+			assertEquals("中文", new String(Files.readAllBytes(destination.resolve("index.html")), StandardCharsets.UTF_8));
+			assertEquals(42, Files.readAllBytes(destination.resolve("photo.png"))[0]);
+		} finally {
+			com.xnx3.FileUtil.deleteDirectory(pages.toFile());
+			com.xnx3.FileUtil.deleteDirectory(destination.toFile());
+		}
+	}
+
+	@Test
 	public void uploadsTheSiteMapToThePublishedDirectoryAndStopsAfterSuccess() {
 		AtomicInteger attempts = new AtomicInteger();
 		String sitemap = "<urlset><!-- 站点地图 --></urlset>";

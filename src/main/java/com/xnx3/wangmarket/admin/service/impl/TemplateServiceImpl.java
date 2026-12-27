@@ -1179,7 +1179,7 @@ public class TemplateServiceImpl implements TemplateService {
 			return failure;
 		}
 		int publishType = PublishUtil.getPublishType(currentSite);
-		if(publishType == PublishUtil.TYPE_SEO){
+		if(publishType == PublishUtil.TYPE_SEO && AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)){
 			return SeparatedSitePublisher.publish(currentSite,
 					output -> generateSiteHTML(request, currentSite, useDatabase, output));
 		}
@@ -1200,6 +1200,15 @@ public class TemplateServiceImpl implements TemplateService {
 				return vo;
 			}
 			generateHtmlInterface = new DefaultGenerateHtmlInterfaceImpl(currentSite);
+		}
+		// 自定义 FTP 等目标仍由原插件接管。共享云存储以及单站 OSS、OBS 需要额外发布一份到访问服务器。
+		String storage = currentSite.getGenerateHtmlStorageType();
+		boolean cloud = publishType == PublishUtil.TYPE_CUSTOM
+				? Site.GENERATE_HTML_STORAGE_TYPE_OBS.equals(storage) || "oss".equals(storage)
+				: !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE);
+		if (cloud) {
+			return SeparatedSitePublisher.publish(currentSite, generateHtmlInterface,
+					output -> generateSiteHTML(request, currentSite, useDatabase, output));
 		}
 		return generateSiteHTML(request, currentSite, useDatabase, generateHtmlInterface);
 	}

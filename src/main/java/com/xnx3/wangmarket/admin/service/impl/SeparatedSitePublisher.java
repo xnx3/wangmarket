@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.UUID;
@@ -70,43 +71,52 @@ public final class SeparatedSitePublisher {
 	 * 先完成整站生成，再连接公网机。生成或部署失败时沿用后台原有的失败响应。
 	 */
 	static GenerateSiteVO publish(Site site, Function<GenerateHtmlInterface, GenerateSiteVO> generate) {
+		return publish(site, null, generate);
+	}
+
+	/** 云端写入器由原有存储插件提供。本次临时目录只收集已上传成功的最终内容。 */
+	static GenerateSiteVO publish(Site site, GenerateHtmlInterface cloud,
+			Function<GenerateHtmlInterface, GenerateSiteVO> generate) {
 		String domainError = PublishUtil.getDomainError(site, "生成整站");
 		if (domainError != null) {
 			return failure(domainError);
 		}
+		boolean remote = PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO;
+		boolean uploaded = false;
 		Path workspace = null;
 		try {
 			String target = deploymentDirectory(site);
 			// 生成前检查公网机配置，等页面打包完成后再建立 SSH 连接。
-			Session session = newSession();
+			Session session = remote ? newSession() : null;
 			// 每次生成使用独立目录，压缩包只包含本次生成的页面。
 			workspace = Files.createTempDirectory("wangmarket-publish-");
 			Path pages = Files.createDirectory(workspace.resolve("pages"));
-			GenerateSiteVO result = generate.apply((text, path) -> writePage(pages, text, path));
+			GenerateSiteVO result = generate.apply(afterCloud(cloud, (text, path) -> writePage(pages, text, path)));
 			if (result.getResult() == BaseVO.FAILURE) {
 				return result;
 			}
-			Path archive = createArchive(pages, workspace);
-			int siteId = site.getId();
-			synchronized (siteLock(siteId)) {
-				// 页面生成期间可能换绑，提交发布前再次核对域名与发布方式。
-				checkCurrentTarget(siteId, target);
+			uploaded = cloud != null;
+			GenerateHtmlInterface server;
+			if (remote) {
+				Path archive = createArchive(pages, workspace);
 				deploy(session, target, archive);
+				server = publishedFileWriter(target, SeparatedSitePublisher::uploadPublishedFile);
+			} else {
+				Path directory = new File(target).toPath();
+				copyPages(pages, directory);
+				server = (text, path) -> writePage(directory, text, path);
 			}
-			// 整站部署成功后，完成回调写出的站点地图等文件直接上传到本次发布的目录。
-			result.getTemplate().setGenerateHtmlInterface(publishedFileWriter(target, (content, path) -> {
-				synchronized (siteLock(siteId)) {
-					checkCurrentTarget(siteId, target);
-					uploadPublishedFile(content, path);
-				}
-			}));
+			// 发布后的站点地图等文件使用同一顺序，此时临时目录已无需保留。
+			result.getTemplate().setGenerateHtmlInterface(afterCloud(cloud, server));
 			return result;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return failure("整站发布已中断");
 		} catch (Exception e) {
 			LOGGER.log(Level.SEVERE, "站点 " + site.getId() + " 整站发布失败", e);
-			return failure("整站发布失败：" + HtmlUtils.htmlEscape(String.valueOf(e.getMessage())));
+			String reason = HtmlUtils.htmlEscape(String.valueOf(e.getMessage()));
+			return failure(uploaded ? "云端上传成功，网站服务器发布失败（" + reason + "）。请检查后重新生成整站。"
+					: "整站发布失败：" + reason);
 		} finally {
 			if (workspace != null) {
 				FileUtil.deleteDirectory(workspace.toFile());
@@ -144,11 +154,35 @@ public final class SeparatedSitePublisher {
 		}
 	}
 
-	private static void checkCurrentTarget(int siteId, String target) throws IOException {
-		Site currentSite = SpringUtil.getSqlService().findById(Site.class, siteId);
-		if (currentSite == null || PublishUtil.getPublishType(currentSite) != PublishUtil.TYPE_SEO
-				|| !target.equals(deploymentDirectory(currentSite))) {
-			throw new IOException("站点发布配置已变更，请重新生成整站");
+	/** 两个目标复用同一份内容，云端单页失败时立即交给模板原有的错误处理。 */
+	static GenerateHtmlInterface afterCloud(GenerateHtmlInterface cloud, GenerateHtmlInterface server) {
+		if (cloud == null) {
+			return server;
+		}
+		return (text, path) -> {
+			BaseVO result = cloud.putStringFile(text, path);
+			if (result == null || result.getResult() != BaseVO.SUCCESS) {
+				return result == null ? BaseVO.failure("云端上传没有返回结果") : result;
+			}
+			return server.putStringFile(text, path);
+		};
+	}
+
+	/** 只覆盖本次生成的文件，保留站点已有附件。 */
+	static void copyPages(Path pages, Path directory) throws IOException {
+		if (!Files.isRegularFile(pages.resolve("index.html"))) {
+			throw new IOException("整站输出缺少 index.html");
+		}
+		try (java.util.stream.Stream<Path> entries = Files.walk(pages)) {
+			Iterator<Path> files = entries.filter(Files::isRegularFile).iterator();
+			while (files.hasNext()) {
+				Path source = files.next();
+				String name = pages.relativize(source).toString().replace(File.separatorChar, '/');
+				SitePageUtil.checkLocalPath(directory.toString() + "/", name);
+				Path target = directory.resolve(name);
+				Files.createDirectories(target.getParent());
+				Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+			}
 		}
 	}
 
