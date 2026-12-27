@@ -15,7 +15,6 @@ import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.wangmarket.admin.service.SiteService;
 import com.xnx3.wangmarket.domain.bean.PluginMQ;
 import com.xnx3.wangmarket.domain.util.PluginCache;
-import com.xnx3.wangmarket.system.PublishUtil;
 
 import net.sf.json.JSONObject;
 
@@ -45,7 +44,7 @@ public class DomainMQ {
 			JavaMQUtil.sendMessage(pluginId, content);
 		}
 		// 多域名插件保存或删除数据库记录后发送此通知。复用其入口并同步完整域名列表。
-		if ("moreDomain".equals(pluginId) && PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO) {
+		if ("moreDomain".equals(pluginId)) {
 			int siteId = JSONObject.fromObject(content).optInt("siteid");
 			BaseVO result = SpringUtil.getBean(SiteService.class).syncSeoSite(siteId);
 			if (result.getResult() != BaseVO.SUCCESS) {
