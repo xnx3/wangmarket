@@ -423,6 +423,17 @@ public class TemplateCMS {
 	}
 
 
+	/** CMS 空头图由模板自行处理。已有的完整网址和历史相对文件名继续按原规则输出。 */
+	static String titlePicture(String value) {
+		if (value == null || value.trim().isEmpty()) {
+			return "";
+		}
+		if (value.startsWith("//") || value.startsWith("http://") || value.startsWith("https://")) {
+			return value;
+		}
+		return "news/" + value;
+	}
+
 	/**
 	 * 替换news标签
 	 * @param newsText 要替换的news标签的模版内容
@@ -432,12 +443,6 @@ public class TemplateCMS {
 	 * @return 返回替换好的内容
 	 */
 	public String replaceNewsTag(String newsText,News news, SiteColumn siteColumn, NewsDataBean newsDataBean){
-		//获取到文章图片
-		String titlePic = news.getTitlepic();
-		if(titlePic == null){
-//			titlePic = G.DEFAULT_PC_ABOUT_US_TITLEPIC;
-			titlePic = SystemUtil.get("MASTER_SITE_URL")+"default/aboutUs.jpg";
-		}
 		String text = Template.replaceAll(newsText, regex("news.id"), news.getId()+"");
 		text = Template.replaceAll(text, regex("news.addtime"), DateUtil.intToString(news.getAddtime(), "yyyy-MM-dd"));
 		text = Template.replaceAll(text, regex("news.title"), news.getTitle());
@@ -448,14 +453,7 @@ public class TemplateCMS {
 		text = Template.replaceAll(text, regex("news.reserve1"), news.getReserve1());
 		text = Template.replaceAll(text, regex("news.reserve2"), news.getReserve2());
 		
-		//文章头图在正常访问时，使用相对路径
-		if(titlePic.indexOf("//") == 0 || titlePic.indexOf("http://") == 0 || titlePic.indexOf("https://") == 0){
-			//用的绝对路径，这里不用做任何补充
-		}else{
-			//用的相对路径，要加个东西了，不过CMS模式的好像没有这样的了。v4.8版本更新检测到此处，此处属于基本废弃功能，暂时先保留
-			titlePic = "news/"+titlePic;
-		}
-		text = Template.replaceAll(text, regex("news.titlepic"), titlePic);
+		text = Template.replaceAll(text, regex("news.titlepic"), titlePicture(news.getTitlepic()));
 		
 		//news文章url生成模式，替换{news.url}标签
 		if(this.generateUrlRule.equals("code")){
