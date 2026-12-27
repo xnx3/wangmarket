@@ -544,6 +544,9 @@ public class ColumnController extends BaseController {
 		}
 		
 		if(Func.isCMS(site)){
+			if (SitePageUtil.reservedColumn(siteColumn.getCodeName())) {
+				return error("index 是网站首页的保留名称，请使用其他栏目代码。");
+			}
 			String codeError = SitePageUtil.columnCodeError("栏目代码", siteColumn.getCodeName());
 			if(codeError != null){
 				return error(codeError);

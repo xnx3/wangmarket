@@ -16,6 +16,11 @@ public final class SitePageUtil {
         return code == null || code.matches("[A-Za-z0-9_-]*");
     }
 
+    /** 只校验准备保存的栏目自身，父级引用与已有栏目读取不受影响。 */
+    public static boolean reservedColumn(String code) {
+        return code != null && "index".equalsIgnoreCase(code.trim());
+    }
+
     public static String columnCodeError(String fieldName, String code) {
         if (isValidColumnCodeOrEmpty(code)) {
             return null;
