@@ -15,5 +15,9 @@ public interface GenerateHtmlInterface {
 	 * @param path 生成html文件的路径。 传入如 index.html 
 	 */
 	public BaseVO putStringFile(String text, String path);
-	
+
+	/** 删除单站存储根目录下的一个已发布页面。旧写入器缺少删除能力时明确反馈给管理员。 */
+	default BaseVO deleteHtmlFile(String filename) {
+		return BaseVO.failure("当前网站存储插件未提供页面删除接口");
+	}
 }
