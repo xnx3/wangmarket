@@ -450,5 +450,14 @@ public class SiteColumn implements java.io.Serializable, Cloneable {
 				+ useGenerateView + ", templateCodeColumnUsed=" + templateCodeColumnUsed + ", adminNewsUsed="
 				+ adminNewsUsed + ", keywords=" + keywords + ", description=" + description + "]";
 	}
-	
+
+	/** 旧栏目和 CMS 栏目共用相同的内容归属和删除规则。 */
+	public static boolean isInformationList(Short type) {
+		return TYPE_LIST.equals(type) || TYPE_NEWS.equals(type) || TYPE_IMAGENEWS.equals(type);
+	}
+
+	/** 独立页面的发布文件名取自栏目自身。 */
+	public static boolean isStandalonePage(Short type) {
+		return TYPE_PAGE.equals(type) || TYPE_ALONEPAGE.equals(type);
+	}
 }

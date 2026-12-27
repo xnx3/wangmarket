@@ -112,20 +112,8 @@ public class TemplateCMS {
 		
 		this.template = template;
 		
-		if(SystemUtil.get("MASTER_SITE_URL") != null && SystemUtil.get("MASTER_SITE_URL").equals("http://wang.market/")){
-			if(site.getId() - 255 > 0){
-				//site.id < 255 的站点，是code模式
-				generateUrlRule = "code";
-			}
-			if(site.getId() - 218 == 0){
-				//site.id 218 是qiye1，作为调试使用
-				generateUrlRule = "code";
-			}
-		}else{
-			//后台主域名不是wang.market，那可能就是别人在使用这个程序，直接使用code模式生成html文件
-			generateUrlRule = "code";
-		}
-		
+		generateUrlRule = usesColumnCode(site) ? "code" : "int";
+
 		//使用默认的生成html接口
 		this.generateHtmlInterface = new DefaultGenerateHtmlInterfaceImpl(site);
 	}
@@ -704,33 +692,21 @@ public class TemplateCMS {
 	 * @return 生成的news文章的详情页的html页面名字。仅仅是名字，不包含.html
 	 */
 	public String generateNewsPageHtmlName(SiteColumn siteColumn, News news){
-		if(news == null){
-			news = new News();
+		if (SiteColumn.isStandalonePage(siteColumn.getType())) {
+			return standalonePageName(site, siteColumn.getId(), siteColumn.getCodeName());
 		}
-		if(news.getId() == null){
-			news.setId(0);
-		}
-		
-		if(this.generateUrlRule.equals("code")){
-			//使用栏目代码作为页面名字
-			
-			if(siteColumn.getType() - SiteColumn.TYPE_ALONEPAGE == 0 || siteColumn.getType() - SiteColumn.TYPE_PAGE == 0){
-				//独立页面，直接使用栏目代码 code.html
-				return siteColumn.getCodeName();
-			}else{
-				//列表页面，优先使用文章自定义名称，未设置时使用id.html
-				return news.getHtmlPageName();
-			}
-		}else{
-			//使用栏目id编号作为栏目名字(CMS模式要废弃,兼容原本的)
-			if(siteColumn.getType() - SiteColumn.TYPE_ALONEPAGE == 0 || siteColumn.getType() - SiteColumn.TYPE_PAGE == 0){
-				//独立页面，直接使用栏目代码 code.html
-				return "c"+news.getCid();
-			}else{
-				//列表页面，优先使用文章自定义名称，未设置时使用id.html
-				return news.getHtmlPageName();
-			}
-		}
+		return news == null || news.getId() == null ? "0" : news.getHtmlPageName();
+	}
+
+	/** 原主站早期网站按编号发布，其余网站按栏目代码发布。生成、改名和删除共用此判断。 */
+	private static boolean usesColumnCode(Site site) {
+		return !"http://wang.market/".equals(SystemUtil.get("MASTER_SITE_URL"))
+				|| site.getId() > 255 || site.getId() == 218;
+	}
+
+	/** 直接使用栏目编号，模板编辑的独立页面可能没有对应的文章。 */
+	public static String standalonePageName(Site site, int columnId, String code) {
+		return usesColumnCode(site) ? code : "c" + columnId;
 	}
 
 	/**
