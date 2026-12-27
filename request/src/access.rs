@@ -59,7 +59,7 @@ pub struct Visit {
 }
 
 impl Access {
-    pub fn start(directory: PathBuf) -> Arc<Self> {
+    pub fn start(directory: PathBuf, retention: u32) -> Arc<Self> {
         let (logs, receiver) = mpsc::sync_channel(1024);
         let (running, shutdown) = mpsc::channel();
         let health = Arc::new(AtomicU8::new(HEALTHY));
@@ -70,13 +70,27 @@ impl Access {
         let traffic = Arc::new(Traffic::default());
         let totals = Arc::clone(&traffic);
         // 运行时关闭时先释放请求端，写入任务读完队列及最后一批后退出。
+        let log_dir = directory.clone();
         tokio::task::spawn_blocking(move || write_logs(&directory, receiver, &totals, writer));
         // 无访问或写盘暂停期间也释放过期日期。按自然日比较，兼容夏令时变化。
         let retained = Arc::clone(&traffic);
         tokio::spawn(async move {
+            let mut cleaned = None;
             loop {
+                let today = Local::now().date_naive();
+                retained.prune(today);
+                // 与写入任务独立，磁盘写满时仍可清理过期文件并释放空间。
+                if retention > 0 && cleaned != Some(today) {
+                    let dir = log_dir.clone();
+                    if let Err(e) =
+                        tokio::task::spawn_blocking(move || prune_logs(&dir, today, retention))
+                            .await
+                    {
+                        eprintln!("清理日志任务失败：{e}");
+                    }
+                    cleaned = Some(today);
+                }
                 tokio::time::sleep(Duration::from_secs(60)).await;
-                retained.prune(Local::now().date_naive());
             }
         });
         Arc::new(Self {
@@ -158,6 +172,39 @@ impl Visit {
 impl Drop for Visit {
     fn drop(&mut self) {
         self.access.finish(std::mem::take(&mut self.record));
+    }
+}
+
+/// 仅删除日志根目录下严格以有效日期命名的普通文件。按自然日差值计算，包含当天。
+fn prune_logs(directory: &Path, today: NaiveDate, days: u32) {
+    if days == 0 {
+        return;
+    }
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("读取日志目录失败：{e}");
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(date) = name.to_str().and_then(|s| s.strip_suffix(".log")) else {
+            continue;
+        };
+        let Ok(day) = date.parse::<NaiveDate>() else {
+            continue;
+        };
+        if date.len() != 10
+            || day.to_string() != date
+            || (today - day).num_days() < i64::from(days)
+            || !entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_file(entry.path()) {
+            eprintln!("清理访问日志 {date} 失败：{e}");
+        }
     }
 }
 
@@ -279,6 +326,34 @@ mod tests {
     use std::{fs, thread};
 
     #[test]
+    fn retention_preserves_non_logs_and_calendar_boundary() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+        for name in [
+            "2026-11-27.log",
+            "2026-11-28.log",
+            "2026-02-30.log",
+            "2026-01-01.log.bak",
+            "2026-12-27.log",
+        ] {
+            fs::write(dir.join(name), b"test")?;
+        }
+        fs::create_dir(dir.join("2026-01-01.log"))?;
+        std::os::unix::fs::symlink("2026-12-27.log", dir.join("2026-01-02.log"))?;
+        prune_logs(dir, today, 0);
+        assert_eq!(fs::read_dir(dir)?.count(), 7);
+        prune_logs(dir, today, 30);
+        assert!(!dir.join("2026-11-27.log").exists());
+        assert_eq!(fs::read_dir(dir)?.count(), 6);
+        prune_logs(dir, today, 1);
+        assert!(!dir.join("2026-11-28.log").exists());
+        assert!(dir.join("2026-12-27.log").exists());
+        assert_eq!(fs::read_dir(dir)?.count(), 5);
+        Ok(())
+    }
+
+    #[test]
     fn flushes_at_fifty_or_one_minute_and_drains_the_last_batch() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let directory = temp.path().to_owned();
@@ -361,7 +436,7 @@ mod tests {
     #[tokio::test]
     async fn paused_requests_skip_logs_and_totals_until_the_batch_is_written() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
-        let access = Access::start(temp.path().into());
+        let access = Access::start(temp.path().into(), 30);
         let (_, shutdown) = mpsc::channel();
         let writer = LogWriter {
             health: Arc::clone(&access.health),

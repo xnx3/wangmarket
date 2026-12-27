@@ -1,4 +1,5 @@
 mod access;
+mod config;
 mod sites;
 mod traffic;
 mod web;
@@ -143,7 +144,12 @@ async fn serve() -> io::Result<()> {
         return Err(io::Error::other("访问日志必须位于网站目录之外"));
     }
     let socket_path = socket_path();
-    let address = env::var("WANGMARKET_SEO_LISTEN").unwrap_or_else(|_| "0.0.0.0:80".into());
+    let config = config::Config::load(&setting(
+        "WANGMARKET_CONFIG",
+        "/mnt/wangmarket/config.properties",
+    ))?;
+    let address =
+        env::var("WANGMARKET_SEO_LISTEN").unwrap_or_else(|_| format!("0.0.0.0:{}", config.port));
     for path in [&state_path, &socket_path] {
         let parent = fs::canonicalize(
             path.parent()
@@ -159,7 +165,7 @@ async fn serve() -> io::Result<()> {
     let web = Arc::new(web::Web {
         root: File::open(root_path)?,
         sites: Arc::clone(&sites),
-        access: access::Access::start(logs),
+        access: access::Access::start(logs, config.retention),
     });
     // systemd 停服和前台 Ctrl+C 都结束接收循环，让日志任务写完队列。
     let mut terminate = signal(SignalKind::terminate())?;
