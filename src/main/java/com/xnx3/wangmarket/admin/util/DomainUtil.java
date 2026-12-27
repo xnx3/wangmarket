@@ -2,6 +2,9 @@ package com.xnx3.wangmarket.admin.util;
 
 import java.net.IDN;
 import java.util.Locale;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 import com.xnx3.j2ee.util.SystemUtil;
 import com.xnx3.wangmarket.admin.entity.Site;
@@ -60,19 +63,45 @@ public class DomainUtil {
 	}
 	
 
-	/**
-	 * 获取当前网站的访问域名。若是绑定顶级域名了，优先使用顶级域名。
-	 * @return 访问域名，如 leiwen.wang.market
-	 */
-	public static String getDomain(Site site){
-		if(site == null){
-			return "";
+	/** 主域名优先，其次是全部有效的自动分配域名，最后为多域名插件的附加域名。 */
+	public static Set<String> domains(String primary, String prefix, String assigned, Collection<String> aliases) {
+		Set<String> names = new LinkedHashSet<>();
+		addDomain(names, primary);
+		if (prefix != null && !prefix.trim().isEmpty() && assigned != null) {
+			for (String base : assigned.split(",")) {
+				if (!base.trim().isEmpty()) {
+					addDomain(names, prefix.trim() + "." + base.trim());
+				}
+			}
 		}
-		if(site.getBindDomain() != null && site.getBindDomain().length() > 3){
-			return site.getBindDomain();
-		}else{
-			return site.getDomain()+"."+getAssignMainDomain();
+		for (String alias : aliases) {
+			addDomain(names, alias);
+		}
+		return names;
+	}
+
+	private static void addDomain(Set<String> names, String value) {
+		if (value == null || value.trim().isEmpty()) {
+			return;
+		}
+		String host = value.trim().replaceFirst("\\.$", "");
+		try {
+			host = IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
+			if (!host.isEmpty() && host.length() <= 253 && !host.matches("[0-9.]+")) {
+				names.add(host);
+			}
+		} catch (IllegalArgumentException ignored) {
+			// 历史泛解析配置里个别无效的备选域名不能影响其他正常域名。
 		}
 	}
-	
+
+	/** 页面生成及后台预览使用与公网同步相同的优先级。 */
+	public static String getDomain(Site site) {
+		if (site == null) {
+			return "";
+		}
+		Set<String> names = domains(site.getBindDomain(), site.getDomain(),
+				SystemUtil.get("AUTO_ASSIGN_DOMAIN"), java.util.Collections.emptyList());
+		return names.isEmpty() ? "" : names.iterator().next();
+	}
 }
