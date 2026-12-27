@@ -25,7 +25,7 @@ import com.xnx3.wangmarket.admin.entity.NewsData;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.service.NewsService;
-import com.xnx3.wangmarket.admin.util.NewsFileUtil;
+import com.xnx3.wangmarket.admin.vo.NewsVO;
 
 /**
  * News 文章管理
@@ -94,26 +94,20 @@ public class AdminNewsController extends BaseController {
 	 */
 	@RequiresPermissions("adminNewsDelete")
 	@RequestMapping("delete${url.suffix}")
-	@ResponseBody
 	public String delete(HttpServletRequest request,
 			@RequestParam(value = "id", required = true , defaultValue="") int id, Model model){
-		News news = sqlService.findById(News.class, id);
-		if(news == null){
-			return "信息不存在";
+		// 总后台已由 adminNewsDelete 校验权限，复用站点后台的正文事务及提交后页面清理。
+		NewsVO result = newsService.deleteNews(id, false);
+		if (result.getResult() != BaseVO.SUCCESS) {
+			return error(model, result.getInfo());
 		}
-		ActionLogUtil.insertUpdateDatabase(request, news.getId(), "总管理后台，News 文章管理，删除文章", news.getTitle());
-		sqlService.delete(news);
-		BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(news, news.getHtmlPageName());
-		
-		//v6.1增加，更新当前网站的文章数
+		News news = result.getNews();
 		newsService.updateSiteNewsSize(news.getSiteid());
-		
-		if(pageCleanup.getResult() != BaseVO.SUCCESS) {
-			return success(model, "文章已删除，HTML 页面清理失败：" + HtmlUtils.htmlEscape(pageCleanup.getInfo()));
-		}
-		return success(model, "删除成功");
+		ActionLogUtil.insertUpdateDatabase(request, news.getId(), "总管理后台，News 文章管理，删除文章", news.getTitle());
+		String warning = result.getPageCleanupWarning();
+		return success(model, warning == null || warning.isEmpty() ? "删除成功" : warning);
 	}
-	
+
 	/**
 	 * 取消违规标示，将其改为合法状态
 	 * @param id News.id
