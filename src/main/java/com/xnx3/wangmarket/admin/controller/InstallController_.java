@@ -63,9 +63,9 @@ public class InstallController_ extends BaseController {
 	 */
 	@RequestMapping("/index${url.suffix}")
 	public String index(HttpServletRequest request, Model model){
-//		if(!Global.get("IW_AUTO_INSTALL_USE").equals("true")){
-//			return error(model, "系统已禁止使用此！");
-//		}
+		if (!"true".equals(SystemUtil.get("IW_AUTO_INSTALL_USE"))) {
+			return error(model, jinzhianzhuang, "login.do");
+		}
 		ActionLogUtil.insert(request, "进入install安装首页");
 		return "domain/welcome";
 	}
@@ -78,15 +78,8 @@ public class InstallController_ extends BaseController {
 		if (!"true".equals(SystemUtil.get("IW_AUTO_INSTALL_USE"))) {
 			return error(model, jinzhianzhuang, "login.do");
 		}
-		model.addAttribute("localInstall", localInstall(request.getRemoteAddr(), request.getServerName()));
 		model.addAttribute("separated", PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO);
 		return "/install/deployment";
-	}
-
-	// 安装向导在登录前开放。SSH 凭据只在本机回环地址提交，避免由局域网匿名调用安装命令。
-	static boolean localInstall(String remote, String host) {
-		return ("127.0.0.1".equals(remote) || "::1".equals(remote) || "0:0:0:0:0:0:0:1".equals(remote))
-				&& ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host) || "[::1]".equals(host));
 	}
 
 	/** 与两个完成安装的入口互斥，避免等待远端安装时被其他窗口提前关闭向导。 */
@@ -103,11 +96,6 @@ public class InstallController_ extends BaseController {
 		}
 		if (!"combined".equals(mode) && !"separated".equals(mode)) {
 			return error("请选择部署方式");
-		}
-		// 远程浏览器可继续原有的同机安装流程，不能读写已配置的分离发布目标。
-		if (("separated".equals(mode) || PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO)
-				&& !localInstall(request.getRemoteAddr(), request.getServerName())) {
-			return error("请在运行管理后台的电脑上使用 127.0.0.1 配置分离部署");
 		}
 		PublishConfig config;
 		try {

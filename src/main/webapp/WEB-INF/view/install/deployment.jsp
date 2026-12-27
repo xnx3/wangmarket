@@ -62,16 +62,14 @@
 	const test = document.getElementById('test');
 	const next = document.getElementById('next');
 	const feedback = document.getElementById('feedback');
-	const local = ${localInstall};
 
 	function displayMode() {
 		const separate = form.elements.mode.value === 'separated';
 		requirements.hidden = !separate;
-		server.hidden = server.disabled = test.hidden = !separate || !local;
-		next.disabled = !local && (separate || ${separated});
+		server.hidden = server.disabled = test.hidden = !separate;
 		next.textContent = separate ? '安装并继续' : '下一步';
 		feedback.className = '';
-		feedback.textContent = next.disabled ? '请在运行管理后台的电脑上使用 127.0.0.1 配置分离部署。' : '';
+		feedback.textContent = '';
 	}
 
 	async function submit(testOnly) {
