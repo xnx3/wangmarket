@@ -163,7 +163,11 @@ async fn serve() -> io::Result<()> {
     let (control, _instance_lock) = bind_control(&socket_path)?;
     let sites = Arc::new(Sites::load(state_path)?);
     let web = Arc::new(web::Web {
+        templates: root_path.with_file_name("websiteTemplate"),
         root: File::open(root_path)?,
+        admin: config.admin,
+        backend: hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
         sites: Arc::clone(&sites),
         access: access::Access::start(logs, config.retention),
     });

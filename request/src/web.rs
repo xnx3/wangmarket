@@ -14,7 +14,9 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio_util::io::ReaderStream;
 
 use crate::access::Access;
-use crate::sites::{normalize_domain, Site, Sites};
+use crate::sites::{Route, Site, Sites};
+use hyper::http::uri::Authority;
+use hyper_util::client::legacy::{connect::HttpConnector, Client};
 
 type Body = http_body_util::combinators::UnsyncBoxBody<Bytes, io::Error>;
 
@@ -23,6 +25,9 @@ const MAX_RANGE_HEADER_BYTES: usize = 128;
 
 pub struct Web {
     pub root: File,
+    pub admin: Option<Authority>,
+    pub backend: Client<HttpConnector, Incoming>,
+    pub templates: std::path::PathBuf,
     pub sites: Arc<Sites>,
     pub access: Arc<Access>,
 }
@@ -38,17 +43,6 @@ impl Web {
     }
 
     async fn serve(&self, request: Request<Incoming>, head: bool, ip: IpAddr) -> Response<Body> {
-        // 公网端只读取文件。带请求体的连接直接关闭，避免等待客户端继续发送数据。
-        if request.headers().contains_key(header::TRANSFER_ENCODING)
-            || !request.body().is_end_stream()
-        {
-            let mut response = message(StatusCode::BAD_REQUEST, "请求不能包含正文", head);
-            response.headers_mut().insert(
-                header::CONNECTION,
-                header::HeaderValue::from_static("close"),
-            );
-            return response;
-        }
         let mut hosts = request.headers().get_all(header::HOST).iter();
         let authority = hosts
             .next()
@@ -73,17 +67,67 @@ impl Web {
                 None => message(StatusCode::OK, "OK", head),
             };
         }
-        let site = normalize_domain(authority.host()).and_then(|domain| self.sites.lookup(&domain));
-        let Some(site) = site else {
-            return message(StatusCode::NOT_FOUND, "网站不存在", head);
+        let route = self.sites.route(authority.host());
+        if matches!(route, Route::Admin) {
+            return match &self.admin {
+                Some(target) => self.proxy(request, target, head, ip).await,
+                None => message(StatusCode::NOT_FOUND, "网站不存在", head),
+            };
+        }
+        // 静态文件入口只允许无正文的请求。带请求体的连接直接关闭，避免等待客户端继续发送数据。
+        if request.headers().contains_key(header::TRANSFER_ENCODING)
+            || !request.body().is_end_stream()
+        {
+            let mut response = message(StatusCode::BAD_REQUEST, "请求不能包含正文", head);
+            response.headers_mut().insert(
+                header::CONNECTION,
+                header::HeaderValue::from_static("close"),
+            );
+            return response;
+        }
+
+        let raw = request.uri().path();
+        if raw.len() > MAX_PATH_BYTES {
+            return message(StatusCode::URI_TOO_LONG, "请求地址过长", head);
+        }
+        let Some(mut path) = relative_path(raw) else {
+            return message(StatusCode::NOT_FOUND, "文件不存在", head);
+        };
+        let site = match route {
+            Route::Website(site) => site,
+            Route::Attachments => {
+                let Some((namespace, rest)) = path.split_once('/') else {
+                    return message(StatusCode::NOT_FOUND, "文件不存在", head);
+                };
+                let Some((key, resource)) = rest.split_once('/') else {
+                    return message(StatusCode::NOT_FOUND, "文件不存在", head);
+                };
+                if namespace == "websiteTemplate" {
+                    return self.serve_template(&request, head, key, resource).await;
+                }
+                let Some(site) = key
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|id| id.to_string() == key)
+                    .and_then(|id| self.sites.by_id(id))
+                else {
+                    return message(StatusCode::NOT_FOUND, "网站不存在", head);
+                };
+                if namespace != "site" || !is_public_attachment(resource) || raw.ends_with('/') {
+                    return message(StatusCode::NOT_FOUND, "文件不存在", head);
+                }
+                path = resource.to_owned();
+                site
+            }
+            _ => return message(StatusCode::NOT_FOUND, "网站不存在", head),
         };
         // 写盘故障期间照常提供文件，跳过日志字段复制和流量统计。
         if self.access.error().is_some() {
-            return self.serve_site(request, head, site).await;
+            return self.serve_site(request, head, site, path).await;
         }
         // 主域名与附加域名共用站点编号，日志保留本次访问使用的域名。
         let mut visit = self.access.begin(site.id, authority.host(), ip, &request);
-        let response = self.serve_site(request, head, site).await;
+        let response = self.serve_site(request, head, site, path).await;
         visit.set_status(response.status().as_u16());
         if head || !response.status().is_success() {
             return response;
@@ -100,11 +144,94 @@ impl Web {
         })
     }
 
+    /// 后台的连接目标仅取自服务器配置，保留公网 Host、请求体和业务响应头。
+    async fn proxy(
+        &self,
+        mut request: Request<Incoming>,
+        target: &Authority,
+        head: bool,
+        ip: IpAddr,
+    ) -> Response<Body> {
+        let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
+        let Ok(uri) = hyper::Uri::builder()
+            .scheme("http")
+            .authority(target.clone())
+            .path_and_query(path)
+            .build()
+        else {
+            return message(StatusCode::BAD_REQUEST, "请求地址无效", head);
+        };
+        *request.uri_mut() = uri;
+        strip_hop_headers(request.headers_mut());
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", ip.to_string().parse().unwrap());
+        // Incoming 直接传给客户端，下载流同样按块回传，避免按整个上传文件分配内存。
+        match self.backend.request(request).await {
+            Ok(mut response) => {
+                strip_hop_headers(response.headers_mut());
+                response.map(|body| body.map_err(io::Error::other).boxed_unsync())
+            }
+            Err(error) => {
+                eprintln!("转发管理后台请求失败：{error}");
+                message(StatusCode::BAD_GATEWAY, "管理后台暂不可用", head)
+            }
+        }
+    }
+
+    /// 多站共用的模板资源没有站点编号，直接返回公开文件，跳过站点流量统计。
+    async fn serve_template(
+        &self,
+        request: &Request<Incoming>,
+        head: bool,
+        code: &str,
+        path: &str,
+    ) -> Response<Body> {
+        if !head && request.method() != Method::GET {
+            return message(StatusCode::METHOD_NOT_ALLOWED, "请求方法不支持", head);
+        }
+        if request.uri().path().ends_with('/')
+            || !matches!(
+                extension(path).as_str(),
+                "css"
+                    | "js"
+                    | "woff"
+                    | "woff2"
+                    | "ttf"
+                    | "otf"
+                    | "eot"
+                    | "ico"
+                    | "jpeg"
+                    | "jpg"
+                    | "png"
+                    | "gif"
+                    | "webp"
+                    | "svg"
+                    | "avif"
+                    | "bmp"
+            )
+        {
+            return message(StatusCode::NOT_FOUND, "文件不存在", head);
+        }
+        let (templates, code, path) = (self.templates.clone(), code.to_owned(), path.to_owned());
+        match tokio::task::spawn_blocking(move || {
+            open_asset(&File::open(templates)?, &code, &path, false)
+        })
+        .await
+        {
+            Ok(Ok(Asset::File(file, meta, name))) => {
+                file_response(file, meta, &name, request.headers(), head).await
+            }
+            _ => message(StatusCode::NOT_FOUND, "文件不存在", head),
+        }
+    }
+
     async fn serve_site(
         &self,
         request: Request<Incoming>,
         head: bool,
         site: Arc<Site>,
+        path: String,
     ) -> Response<Body> {
         if site.frozen {
             return message(StatusCode::FORBIDDEN, "网站已冻结", head);
@@ -125,12 +252,6 @@ impl Web {
         }
         // 查询参数原样保留给目录跳转，选站和文件读取始终只使用域名和路径。
         let raw_path = request.uri().path();
-        if raw_path.len() > MAX_PATH_BYTES {
-            return message(StatusCode::URI_TOO_LONG, "请求路径过长", head);
-        }
-        let Some(path) = relative_path(raw_path) else {
-            return message(StatusCode::NOT_FOUND, "文件不存在", head);
-        };
         let trailing_slash = raw_path.ends_with('/');
         let root = match self.root.try_clone() {
             Ok(root) => root,
@@ -159,6 +280,49 @@ impl Web {
             _ => message(StatusCode::NOT_FOUND, "文件不存在", head),
         }
     }
+}
+
+/// 逐跳首部由当前连接重新生成，包括 Connection 额外列出的字段。
+fn strip_hop_headers(headers: &mut header::HeaderMap) {
+    let names: Vec<_> = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .filter_map(|s| header::HeaderName::from_bytes(s.trim().as_bytes()).ok())
+        .collect();
+    for name in names {
+        headers.remove(name);
+    }
+    for name in [
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    ] {
+        headers.remove(name);
+    }
+}
+
+fn extension(path: &str) -> String {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn is_public_attachment(path: &str) -> bool {
+    !path.is_empty()
+        && !matches!(
+            extension(path).as_str(),
+            "wscso" | "properties" | "class" | "jar" | "log" | "jsp" | "key" | "pem"
+        )
 }
 
 fn relative_path(raw: &str) -> Option<String> {

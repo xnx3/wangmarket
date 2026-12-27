@@ -49,6 +49,12 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     fs::write(directory.join(".unpublished"), "local fixture")?;
     fs::write(temp.path().join("outside.txt"), "local fixture")?;
     std::os::unix::fs::symlink("../../outside.txt", directory.join("fileupload/link.txt"))?;
+    let backend = TcpListener::bind("127.0.0.1:0")?;
+    let config = temp.path().join("config.properties");
+    fs::write(
+        &config,
+        format!("server.admin.domain={}", backend.local_addr()?),
+    )?;
     let address = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let socket = temp.path().join("control.sock");
     let application = || {
@@ -56,7 +62,8 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         let binary = std::env::var_os("SITE_REQUEST_TEST_BINARY")
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_site-request").into());
         let mut cmd = Command::new(binary);
-        cmd.env("WANGMARKET_SEO_LISTEN", address.to_string())
+        cmd.env("WANGMARKET_CONFIG", &config)
+            .env("WANGMARKET_SEO_LISTEN", address.to_string())
             .env("WANGMARKET_SEO_SOCKET", &socket)
             .env("WANGMARKET_SEO_WEB_ROOT", &root)
             .env("WANGMARKET_SEO_LOGS", &logs)
@@ -116,6 +123,41 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         Ok(serde_json::from_slice(&output.stdout)?)
     };
     let service = start()?;
+    update(
+        "system",
+        json!({"admin":"admin.example.com","attachments":"cdn.example.com"}),
+    )?;
+    let worker = thread::spawn(move || {
+        let (mut connection, _) = backend.accept().unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut data = Vec::new();
+        while !data.ends_with(b"hello") {
+            let mut chunk = [0; 512];
+            let len = connection.read(&mut chunk).unwrap();
+            assert!(len > 0);
+            data.extend_from_slice(&chunk[..len]);
+        }
+        let received = String::from_utf8(data).unwrap().to_ascii_lowercase();
+        assert!(received.contains("post /login.do?x=1 "));
+        assert!(received.contains("host: admin.example.com:8084"));
+        assert!(received.contains("cookie: sid=abc"));
+        connection.write_all(b"HTTP/1.1 302 Found\r\nLocation: /home\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    });
+    let reply=request_raw("POST /login.do?x=1 HTTP/1.1\r\nHost: admin.example.com:8084\r\nConnection: close\r\nCookie: sid=abc\r\nContent-Length: 5\r\n\r\nhello".into())?;
+    assert!(reply.starts_with("HTTP/1.1 302"));
+    assert_eq!(reply.to_ascii_lowercase().matches("set-cookie:").count(), 2);
+    worker.join().unwrap();
+    let template = temp.path().join("websiteTemplate/abc");
+    fs::create_dir_all(&template)?;
+    fs::write(template.join("style.css"), "body{}")?;
+    fs::write(template.join("template.wscso"), "private")?;
+    assert!(request("cdn.example.com", "/websiteTemplate/abc/style.css", "")?.ends_with("body{}"));
+    assert!(
+        request("cdn.example.com", "/websiteTemplate/abc/template.wscso", "")?
+            .starts_with("HTTP/1.1 404")
+    );
     let mut record = json!({ "id": 42, "domains": ["example.com", "www.example.com"], "frozen": false, "expires_at": 0 });
     update("import", json!([record]))?;
     for host in ["127.0.0.1", "example.com"] {
@@ -297,6 +339,14 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         assert!(request(host, "/", "")?.ends_with("网站不存在"));
     }
     assert_eq!(fs::read(root.join("42/fileupload/photo.png"))?, b"photo");
+    assert!(request("cdn.example.com", "/site/42/fileupload/photo.png", "")?.ends_with("photo"));
+    record["frozen"] = json!(true);
+    update("sync", record.clone())?;
+    assert!(
+        request("cdn.example.com", "/site/42/fileupload/photo.png", "")?
+            .starts_with("HTTP/1.1 403")
+    );
+    record["frozen"] = json!(false);
     drop(_restarted);
     let _unbound = start()?;
     assert!(request("new.example.com", "/", "")?.ends_with("网站不存在"));

@@ -121,6 +121,13 @@ impl Registry {
     }
 }
 
+pub enum Route {
+    Admin,
+    Attachments,
+    Website(Arc<Site>),
+    Unknown,
+}
+
 pub struct Sites {
     path: PathBuf,
     registry: RwLock<Registry>,
@@ -148,6 +155,36 @@ impl Sites {
         })
     }
 
+    /// 仅持锁查表。路由完成后交给 HTTP 层的引用不依赖读锁。
+    pub fn route(&self, host: &str) -> Route {
+        if host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok()
+        {
+            return Route::Admin;
+        }
+        let Some(domain) = normalize_domain(host) else {
+            return Route::Unknown;
+        };
+        let map = self.registry.read().unwrap();
+        if map.system.admin.as_ref() == Some(&domain) {
+            Route::Admin
+        } else if map.system.attachments.as_ref() == Some(&domain) {
+            Route::Attachments
+        } else {
+            map.domains
+                .get(&domain)
+                .cloned()
+                .map_or(Route::Unknown, Route::Website)
+        }
+    }
+
+    pub fn by_id(&self, id: u32) -> Option<Arc<Site>> {
+        self.registry.read().unwrap().sites.get(&id).cloned()
+    }
+
+    #[cfg(test)]
     pub fn lookup(&self, domain: &str) -> Option<Arc<Site>> {
         self.registry.read().unwrap().domains.get(domain).cloned()
     }
