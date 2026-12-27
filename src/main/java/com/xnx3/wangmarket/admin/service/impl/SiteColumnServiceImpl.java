@@ -211,17 +211,20 @@ public class SiteColumnServiceImpl implements SiteColumnService {
 				newsData.setText(news.getTitle());
 				sqlDAO.save(newsData);
 				
-				GenerateHTML gh = new GenerateHTML(site);
-				gh.generateViewHtml(site, news, siteColumn, news.getTitle());
+				// CMS 的正文随整站发布，旧版通用模板沿用即时生成。
+				if (site.getClient() - Site.CLIENT_CMS != 0) {
+					new GenerateHTML(site).generateViewHtml(site, news, siteColumn, news.getTitle());
+				}
 			}
 		}else{
 			if(updateName){
 				news.setTitle(SafetyUtil.filter(siteColumn.getName()));
 				sqlDAO.save(news);
 				
-				NewsData newsData = sqlDAO.findById(NewsData.class, news.getId());
-				GenerateHTML gh = new GenerateHTML(site);
-				gh.generateViewHtml(site, news, siteColumn, newsData.getText());
+				if (site.getClient() - Site.CLIENT_CMS != 0) {
+					NewsData newsData = sqlDAO.findById(NewsData.class, news.getId());
+					new GenerateHTML(site).generateViewHtml(site, news, siteColumn, newsData.getText());
+				}
 			}
 		}
 	}
