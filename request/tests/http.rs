@@ -363,12 +363,17 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         "system",
         json!({"origin":format!("http://{}/old/",origin.local_addr()?)}),
     )?;
+    let publish_dir = directory.clone();
     let worker = thread::spawn(move || -> io::Result<()> {
+        let mut interrupt = true;
         for (name, status) in [
             ("before.html", "200 OK"),
             ("missing.txt", "404 Not Found"),
             ("retry.html", "503 Unavailable"),
             ("retry.html", "200 OK"),
+            ("partial.html", "200 OK"),
+            ("partial.html", "200 OK"),
+            ("published.html", "200 OK"),
         ] {
             let (mut stream, _) = origin.accept()?;
             let mut buf = [0; 2048];
@@ -376,9 +381,20 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
             let raw = String::from_utf8_lossy(&buf[..size]);
             assert!(raw.starts_with(&format!("GET /old/site/42/{name} HTTP/1.1")));
             assert!(!raw.to_lowercase().contains("range:"));
+            // 请求已到达云端，模拟 Java 在旧页面返回之前完成同名页面发布。
+            if name == "published.html" {
+                fs::write(publish_dir.join(name), "new edition")?;
+            }
+            // 首次仅发送声明长度的一半后断开，重试才返回完整文件。
+            let content = if name == "partial.html" && interrupt {
+                interrupt = false;
+                "abc"
+            } else {
+                "abcdef"
+            };
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef"
+                "HTTP/1.1 {status}\r\nContent-Length: 6\r\nConnection: close\r\n\r\n{content}"
             )?;
         }
         Ok(())
@@ -397,6 +413,14 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     assert!(request("www.example.com", "/missing.txt", "")?.ends_with("new"));
     assert!(request("www.example.com", "/retry.html", "")?.starts_with("HTTP/1.1 503"));
     assert!(request("www.example.com", "/retry.html", "")?.ends_with("abcdef"));
+    assert!(request("www.example.com", "/partial.html", "")?.starts_with("HTTP/1.1 503"));
+    assert!(!directory.join("partial.html").exists());
+    assert!(request("www.example.com", "/partial.html", "")?.ends_with("abcdef"));
+    assert!(request("www.example.com", "/published.html", "")?.ends_with("new edition"));
+    assert_eq!(
+        fs::read_to_string(directory.join("published.html"))?,
+        "new edition"
+    );
     worker.join().unwrap()?;
     record["full_site_published"] = json!(true);
     update("sync", record.clone())?;
