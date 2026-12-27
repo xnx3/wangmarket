@@ -114,6 +114,8 @@ public class TemplateController extends BaseController {
 	private InputModelService inputModelService;
 	@Resource
 	private SiteColumnService siteColumnService;
+	@Resource
+	private com.xnx3.wangmarket.admin.service.NewsService newsService;
 	
 	/**
 	 * 首页，自定义模版模式登陆进来后，首页
@@ -1380,6 +1382,26 @@ public class TemplateController extends BaseController {
 				|| !backupsSiteColumnMap.keySet().containsAll(data.getSiteColumnCodeNameList())){
 			return error("选中的还原项已失效，请重新预览模板后再提交");
 		}
+		// 所有选中栏目必须在第一条还原写入前检查，原有栏目只更新属性。
+		Map<String, SiteColumn> siteColumnMap = new HashMap<>();
+		if (!data.getSiteColumnCodeNameList().isEmpty()) {
+			for (String code : data.getSiteColumnCodeNameList()) {
+				if (com.xnx3.wangmarket.admin.util.SitePageUtil.reservedColumn(code)) {
+					return error("栏目「" + backupsSiteColumnMap.get(code).getName()
+							+ "」使用了首页保留代码 index，请取消勾选该栏目后重新还原。");
+				}
+			}
+			for (SiteColumn current : siteColumnService.findBySiteid(site.getId())) {
+				siteColumnMap.put(current.getCodeName(), current);
+			}
+			for (String code : data.getSiteColumnCodeNameList()) {
+				if (code != null && !code.isEmpty() && !siteColumnMap.containsKey(code)
+						&& newsService.pageConflict(site.getId(), code, null, true) != null) {
+					return error("栏目「" + backupsSiteColumnMap.get(code).getName() + "」的代码 " + code
+							+ " 与本站文章页面 " + code + ".html 重名，请取消勾选该栏目，或修改文章页面名称后重新还原。");
+				}
+			}
+		}
 		ActionLogUtil.insertUpdateDatabase(request, "还原模板，执行还原操作");
 	
 		
@@ -1545,18 +1567,6 @@ public class TemplateController extends BaseController {
 		
 		//网站栏目
 		if(data.getSiteColumnCodeNameList().size() > 0){
-			Map<String, SiteColumn> siteColumnMap = new HashMap<String, SiteColumn>();	//当前网站的栏目， key：codeName
-			
-			//若是制定了还原栏目，则先从数据库中将其获取到最新信息
-			List<SiteColumn> siteColumnList = sqlService.findBySqlQuery("SELECT * FROM site_column WHERE siteid = " + site.getId(), SiteColumn.class);
-			
-			//将用户当前网站的栏目，list转化为map，方便取
-			for (int i = 0; i < siteColumnList.size(); i++) {
-				SiteColumn sc = siteColumnList.get(i);
-				siteColumnMap.put(sc.getCodeName(), sc);
-			}
-			
-			
 			//进行备份的还原操作
 			for (int i = 0; i < data.getSiteColumnCodeNameList().size(); i++) {
 				String siteColmnCodeName = data.getSiteColumnCodeNameList().get(i);
