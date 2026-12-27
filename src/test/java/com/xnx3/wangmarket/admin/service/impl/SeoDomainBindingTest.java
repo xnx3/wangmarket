@@ -54,6 +54,16 @@ public class SeoDomainBindingTest {
 	}
 
 	@Test
+	public void firstStartDoesNotPublishDefaultFileUploadPathAsOrigin() {
+		for (String mode : new String[] {null, "", " "}) {
+			JSONObject system = SeoDomainBinding.systemRecord("http://admin.example/",
+					SeoDomainBinding.storageAddress(mode), false);
+			assertEquals("admin.example", system.getString("admin"));
+			assertFalse(system.has("origin"));
+		}
+	}
+
+	@Test
 	public void distinguishesAdminAndLocalAttachmentHostsFromCloudOrigin() {
 		assertTrue(SeoDomainBinding.systemRecord("http://127.0.0.1:80", "http://127.0.0.1/", true).isEmpty());
 		JSONObject local = SeoDomainBinding.systemRecord("http://Admin.Example:8090/", "//cdn.example/", true);

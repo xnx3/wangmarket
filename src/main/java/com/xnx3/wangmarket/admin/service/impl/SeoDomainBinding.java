@@ -139,13 +139,23 @@ public class SeoDomainBinding {
 		return data;
 	}
 
+	/** 初次启动尚未选择存储方式，FileUpload 的默认相对路径无法作为云端地址。 */
+	static String storageAddress(String mode) {
+		if (mode == null || mode.trim().isEmpty()) {
+			return null;
+		}
+		return AttachmentUtil.MODE_LOCAL_FILE.equalsIgnoreCase(mode)
+				? SystemUtil.get("ATTACHMENT_FILE_URL") : AttachmentUtil.netUrl();
+	}
+
 	public BaseVO syncSystem() {
-		boolean local = AttachmentUtil.MODE_LOCAL_FILE.equalsIgnoreCase(SystemUtil.get("ATTACHMENT_FILE_MODE"));
+		String mode = SystemUtil.get("ATTACHMENT_FILE_MODE");
+		boolean local = AttachmentUtil.MODE_LOCAL_FILE.equalsIgnoreCase(mode);
 		// 未初始化的文件组件也会给出默认本地对象，只有明确选择本地存储才修改它。
 		if (local && AttachmentUtil.getStorageMode() instanceof cn.zvo.fileupload.storage.local.LocalStorage) {
 			((cn.zvo.fileupload.storage.local.LocalStorage) AttachmentUtil.getStorageMode()).setLocalFilePath("/mnt/wangmarket/");
 		}
-		String url = local ? SystemUtil.get("ATTACHMENT_FILE_URL") : AttachmentUtil.netUrl();
+		String url = storageAddress(mode);
 		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), url, local);
 		return send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute);
 	}
