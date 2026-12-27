@@ -10,6 +10,8 @@ import com.xnx3.Lang;
 import com.xnx3.j2ee.util.ConsoleUtil;
 import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.wangmarket.domain.bean.SimpleSite;
+import com.xnx3.j2ee.vo.BaseVO;
+import com.xnx3.wangmarket.admin.service.impl.SeoDomainBinding;
 
 /**
  * 项目启动初始化，从数据库加载域名列表缓存到内存
@@ -72,6 +74,20 @@ public class InitLoadDomainByDB implements com.xnx3.j2ee.pluginManage.interfaces
 	@Override
 	public void databaseLoadFinish() {
 		domainBind();
+		// 系统入口和站点表分别提交。同步失败保留 Rust 已生效的快照，后台仍能登录处理配置问题。
+		SeoDomainBinding binding = SpringUtil.getBean(SeoDomainBinding.class);
+		try {
+			BaseVO system = binding.syncSystem();
+			if (system.getResult() != BaseVO.SUCCESS) {
+				ConsoleUtil.error(system.getInfo());
+			}
+			BaseVO sites = binding.syncAll();
+			if (sites.getResult() != BaseVO.SUCCESS) {
+				ConsoleUtil.error(sites.getInfo());
+			}
+		} catch (RuntimeException e) {
+			ConsoleUtil.error("启动时同步网站访问配置失败：" + e.getMessage());
+		}
 	}
 	
 }
