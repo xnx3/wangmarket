@@ -252,6 +252,9 @@ public class InstallController_ extends BaseController {
 		
 		ActionLogUtil.insert(request, "进入install安装-设置域名");
 		model.addAttribute("autoAssignDomain", autoAssignDomain);
+		// 分离部署必须使用刚通过连接检查并保存的网站服务器 IP。
+		model.addAttribute("websiteHost", PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO
+				? PublishUtil.getConfig().host : request.getServerName());
 		return "/install/domainSet";
 	}
 	

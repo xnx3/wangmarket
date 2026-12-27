@@ -85,7 +85,7 @@
 		<div class="info">
 			本系统需要独占一个域名！<span style="color:gray;font-size: 11px;">（除了<span class="ignore">www</span>之外的域名。您的<span class="ignore">www</span>域名可以正常解析使用）</span><br/> 
 			比如你准备的域名为 <span class="ignore">leimingyun.com</span> <br/> 
-			那么你需要进入你的域名管理后台，做个泛解析 <span class="ignore">*.leimingyun.com</span> 指向到你这个服务器<span class="ignore"> ip</span>
+			那么你需要进入你的域名管理后台，做个泛解析 <span class="ignore">*.leimingyun.com</span> 指向网站服务器 <c:out value="${websiteHost}"/>
 		</div>
 		
 		<div class="info">
@@ -105,7 +105,7 @@
 		
 		<div class="info">
 			<h2>第二步：进行域名泛解析</h2>
-			登陆你的域名管理后台，添加一条泛解析 <span style="color: rebeccapurple; font-size: 16px; padding-left: 10px; padding-right: 10px;" class="ignore">*.<span id="jiexidomain"></span></span> 指向到本服务器的<span class="ignore"> ip</span>
+			登陆你的域名管理后台，添加一条泛解析 <span style="color: rebeccapurple; font-size: 16px; padding-left: 10px; padding-right: 10px;" class="ignore">*.<span id="jiexidomain"></span></span> 指向网站服务器 <c:out value="${websiteHost}"/>
 			<br/>
 			<span style="color:gray; font-size:8px;">泛解析不会的，可以自行百度搜索。或者加QQ群<span class="ignore"> 740332119 </span>寻求帮助</span>
 		</div>
@@ -124,7 +124,7 @@
 	<script>
 	//域名改变,也就是input输入框的值改变触发
 	function domainChange(){
-		document.getElementById('jiexidomain').innerHTML = document.getElementById('autoAssignDomain').value;
+		document.getElementById('jiexidomain').textContent = document.getElementById('autoAssignDomain').value;
 	}
 	domainChange();
 	
@@ -144,7 +144,7 @@
 			return;
 		}
 		
-		msg.confirm('你确定已经按照说明将域名进行泛解析指向到本服务器ip了吗？',function(){
+		msg.confirm('你确定已经按照说明将域名进行泛解析指向网站服务器了吗？',function(){
 			msg.loading("更改中");	//显示“更改中”的等待提示
 			$.post(
 				"domainSetSave.do", 

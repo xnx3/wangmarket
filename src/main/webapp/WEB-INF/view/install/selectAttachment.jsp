@@ -10,12 +10,7 @@
 <%
 Object selectStorage = ApplicationPropertiesUtil.getProperty("wangmarket.install.selectStorage");
 if(selectStorage != null && selectStorage.toString().trim().equalsIgnoreCase("false")){
-	if (Boolean.TRUE.equals(request.getAttribute("separated"))) {
-		// 分离部署的后台可以使用本机地址，站点域名在各站点后台绑定。
-		%><script>location.replace("setLocalDomain.do?host=" + encodeURIComponent(location.host));</script><%
-	} else {
-		response.sendRedirect("/install/domainSet.do");
-	}
+	response.sendRedirect("/install/domainSet.do");
 	return;
 }
 %>
@@ -105,7 +100,7 @@ if(selectStorage != null && selectStorage.toString().trim().equalsIgnoreCase("fa
 			<div class="selectItem" onclick="mianfeiban();">
 				<c:if test="${separated}">
 				<div class="title">默认-网站访问服务器存储</div>
-				<div class="intro">图片和附件上传后自动同步到网站访问服务器。请先为网站绑定主域名，再上传附件或生成整站。</div>
+				<div class="intro">图片和附件上传后自动同步到网站访问服务器。自动分配的网站域名即可用于上传附件和生成整站。</div>
 				</c:if>
 				<c:if test="${!separated}">
 				<div class="title">默认-服务器本身存储</div>
@@ -177,8 +172,8 @@ if(selectStorage != null && selectStorage.toString().trim().equalsIgnoreCase("fa
 
 function mianfeiban(){
 	<c:if test="${separated}">
-		// 管理端无需公网泛解析。沿用现有安装入口保存后台地址及关闭安装向导。
-		window.location.href = "setLocalDomain.do?host=" + encodeURIComponent(window.location.host);
+		// 分离部署也要设置自动二级域名，快速体验会清空泛解析配置。
+		window.location.href = "domainSet.do";
 		return;
 	</c:if>
 	if(window.location.hostname.indexOf('localhost') > -1 || window.location.hostname.indexOf('127.0.0.1') > -1){
