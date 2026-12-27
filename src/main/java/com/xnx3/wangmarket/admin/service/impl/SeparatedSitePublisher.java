@@ -276,11 +276,11 @@ public final class SeparatedSitePublisher {
 	}
 
 	/** 供域名绑定执行一次远程配置，操作完成后释放 SSH 会话。 */
-	static void runRemoteCommand(String command, String step, byte[] input) throws IOException, JSchException, InterruptedException {
+	static String runRemoteCommand(String command, String step, byte[] input) throws IOException, JSchException, InterruptedException {
 		Session session = newSession();
 		try {
 			session.connect(CONNECT_TIMEOUT);
-			run(session, command, step, input);
+			return run(session, command, step, input);
 		} finally {
 			session.disconnect();
 		}

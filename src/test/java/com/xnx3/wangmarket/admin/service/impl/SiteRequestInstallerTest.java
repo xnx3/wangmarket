@@ -12,6 +12,14 @@ import com.xnx3.wangmarket.system.PublishUtil;
 
 public class SiteRequestInstallerTest {
 	@Test
+	public void publicPortIsIndependentOfTheSshPort() throws IOException {
+		assertEquals(8090, SiteRequestInstaller.parseWebsitePort(" 8090 "));
+		for (String invalid : new String[] {"", "-1", "65536", "0", "host:80"}) {
+			assertThrows(IOException.class, () -> SiteRequestInstaller.parseWebsitePort(invalid));
+		}
+	}
+
+	@Test
 	public void invalidServerIsRejectedBeforeSshOrSaving() {
 		PublishConfig current = PublishUtil.getConfig();
 		for (String host : new String[] { null, "", "example.test", "256.0.0.1", "10.1.1.1:22" }) {

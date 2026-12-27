@@ -74,6 +74,14 @@ public class InitLoadDomainByDB implements com.xnx3.j2ee.pluginManage.interfaces
 	@Override
 	public void databaseLoadFinish() {
 		domainBind();
+		try {
+			com.xnx3.wangmarket.admin.service.impl.SiteRequestInstaller.websitePort();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return;
+		} catch (java.io.IOException | com.jcraft.jsch.JSchException e) {
+			ConsoleUtil.error("读取公网端口失败：" + e.getMessage());
+		}
 		// 系统入口和站点表分别提交。同步失败保留 Rust 已生效的快照，后台仍能登录处理配置问题。
 		SeoDomainBinding binding = SpringUtil.getBean(SeoDomainBinding.class);
 		try {

@@ -26,6 +26,37 @@ public final class SiteRequestInstaller {
 	private static final Logger LOGGER = Logger.getLogger(SiteRequestInstaller.class.getName());
 	private static final String DOWNLOAD = "https://down.zvo.cn/wangmarket/site-request";
 
+	private static final String CONFIG = "/mnt/wangmarket/config.properties";
+
+	/** 网站服务的监听端口与 SSH、后台端口相互独立。每次启动及安装时读取实际配置。 */
+	public static int websitePort() throws IOException, JSchException, InterruptedException {
+		java.util.Properties config = new java.util.Properties();
+		if (PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO) {
+			String value = SeparatedSitePublisher.runRemoteCommand(
+					"awk '/^[[:space:]]*server[.]port[[:space:]]*=/' " + CONFIG, "读取网站端口", null);
+			config.load(new java.io.StringReader(value));
+		} else {
+			java.nio.file.Path path = java.nio.file.Paths.get(CONFIG);
+			if (java.nio.file.Files.exists(path)) {
+				try (java.io.Reader reader = java.nio.file.Files.newBufferedReader(path)) {
+					config.load(reader);
+				}
+			}
+		}
+		int port = parseWebsitePort(config.getProperty("server.port", "80"));
+		PublishUtil.setWebsitePort(port);
+		return port;
+	}
+
+	static int parseWebsitePort(String value) throws IOException {
+		String number = value.trim();
+		int port = number.matches("[0-9]{1,5}") ? Integer.parseInt(number) : 0;
+		if (port < 1 || port > 65535) {
+			throw new IOException(CONFIG + " 中的 server.port 必须是 1 到 65535 的整数");
+		}
+		return port;
+	}
+
 	private SiteRequestInstaller() {
 	}
 
