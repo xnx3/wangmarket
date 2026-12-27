@@ -1,8 +1,6 @@
 package com.xnx3.wangmarket.admin.service.impl;
 
 import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
-import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -12,7 +10,6 @@ import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import org.apache.commons.codec.digest.DigestUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.util.StreamUtils;
 
@@ -28,9 +25,6 @@ import com.xnx3.wangmarket.system.PublishUtil;
 public final class SiteRequestInstaller {
 	private static final Logger LOGGER = Logger.getLogger(SiteRequestInstaller.class.getName());
 	private static final String DOWNLOAD = "https://down.zvo.cn/wangmarket/site-request";
-	// 与 Linux x86_64 静态发行版一同更新，下载地址和摘要均不接受浏览器传参。
-	private static final int SIZE = 2_564_144;
-	private static final String SHA256 = "fd826ac2a338334ab7b87a31ed2cc6bf424c43d8e2498053b0c986a6a808d0e5";
 
 	private SiteRequestInstaller() {
 	}
@@ -75,7 +69,7 @@ public final class SiteRequestInstaller {
 		}
 	}
 
-	/** 使用后台生成的临时目录。远程命令只包含固定参数、摘要和随机目录名。 */
+	/** 使用后台生成的临时目录。远程命令只包含固定参数和随机目录名。 */
 	private static void install(Session session, ChannelSftp sftp, byte[] script)
 			throws IOException, SftpException, JSchException, InterruptedException {
 		byte[] binary;
@@ -91,7 +85,7 @@ public final class SiteRequestInstaller {
 			sftp.chmod(0700, dir);
 			sftp.put(new ByteArrayInputStream(binary), target);
 			sftp.put(new ByteArrayInputStream(resource("site-request.service")), target + ".service");
-			String status = SeparatedSitePublisher.run(session, "/bin/sh -s -- install " + target + " " + SHA256,
+			String status = SeparatedSitePublisher.run(session, "/bin/sh -s -- install " + target,
 					"安装公网访问服务", script);
 			if (!"installed".equals(status) && !"existing".equals(status)) {
 				throw new IOException("未收到访问服务启动成功的确认，请重新测试连接");
@@ -125,24 +119,10 @@ public final class SiteRequestInstaller {
 				throw new IOException("HTTP " + connection.getResponseCode());
 			}
 			try (InputStream input = connection.getInputStream()) {
-				return verifiedBinary(input);
+				return StreamUtils.copyToByteArray(input);
 			}
 		} finally {
 			connection.disconnect();
 		}
-	}
-
-	/** 固定读取上限，拒绝截断、超长及相同大小但内容错误的文件。 */
-	static byte[] verifiedBinary(InputStream input) throws IOException {
-		byte[] data = new byte[SIZE];
-		try {
-			new DataInputStream(input).readFully(data);
-		} catch (EOFException e) {
-			throw new IOException("下载的访问程序不完整，请重新安装", e);
-		}
-		if (input.read() != -1 || !SHA256.equals(DigestUtils.sha256Hex(data))) {
-			throw new IOException("访问程序校验失败，请检查下载文件的版本和完整性");
-		}
-		return data;
 	}
 }

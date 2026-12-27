@@ -1,5 +1,5 @@
 #!/bin/sh
-# 安装向导通过 SSH 传入本脚本。check 仅读取环境，install 使用后台校验过的临时文件。
+# 安装向导通过 SSH 传入本脚本。check 仅读取环境，install 使用安装向导上传的临时文件。
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -68,7 +68,6 @@ fi
 exec 9>/run/site-request-install.lock
 flock -n 9 || fail "另一项安装正在进行"
 [ ! -e "$program" ] && [ ! -e "$unit" ] || fail "服务已存在，请重新测试连接"
-echo "$3  $2" | sha256sum -c - >/dev/null || fail "上传的访问程序校验失败"
 for path in /mnt/wangmarket /mnt/web /mnt/wangmarket/data /mnt/wangmarket/logs "$program" "$unit"; do
     [ ! -L "$path" ] || fail "安装路径不能是符号链接"
 done

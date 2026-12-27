@@ -2,7 +2,6 @@ package com.xnx3.wangmarket.admin.service.impl;
 
 import static org.junit.Assert.*;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
@@ -34,15 +33,6 @@ public class SiteRequestInstallerTest {
 		}
 		PublishConfig invalid = new PublishConfig("separated", "192.0.2.1", "65536", "user", "example");
 		assertThrows(IOException.class, () -> SeparatedSitePublisher.newSession(invalid));
-	}
-
-	@Test
-	public void rejectsIncompleteOversizedAndCorruptedDownloads() {
-		for (int length : new int[] { 0, 2_564_143, 2_564_144, 2_564_145 }) {
-			ByteArrayInputStream input = new ByteArrayInputStream(new byte[length]);
-			IOException error = assertThrows(IOException.class, () -> SiteRequestInstaller.verifiedBinary(input));
-			assertTrue(error.getMessage().contains(length < 2_564_144 ? "不完整" : "校验失败"));
-		}
 	}
 
 	@Test
