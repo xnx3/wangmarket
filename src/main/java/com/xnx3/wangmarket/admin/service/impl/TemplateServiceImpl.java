@@ -82,6 +82,8 @@ public class TemplateServiceImpl implements TemplateService {
 	@Resource
 	private SqlDAO sqlDAO;
 	@Resource
+	private SeoDomainBinding siteBinding;
+	@Resource
 	private InputModelService inputModelService;
 	@Resource
 	private SiteColumnService siteColumnService;
@@ -1178,6 +1180,28 @@ public class TemplateServiceImpl implements TemplateService {
 			failure.setBaseVO(BaseVO.FAILURE, domainError);
 			return failure;
 		}
+		GenerateSiteVO result = publishPages(request, currentSite, useDatabase);
+		// 页面提交成功即关闭旧站回源。通知失败保留生成成功的结果，站点地图等完成插件仍继续执行。
+		String target = currentSite.getGenerateHtmlStorageType();
+		if (result.getResult() == BaseVO.SUCCESS && (Site.GENERATE_HTML_STORAGE_TYPE_DEFAULT.equals(target)
+				|| Site.GENERATE_HTML_STORAGE_TYPE_OBS.equals(target) || "oss".equals(target))) {
+			try {
+				BaseVO notified = siteBinding.sync(currentSite.getId(), true);
+				if (notified.getResult() != BaseVO.SUCCESS) {
+					ConsoleUtil.error("站点 " + currentSite.getId() + " 发布状态同步失败：" + notified.getInfo());
+					result.setBaseVO(BaseVO.SUCCESS, PUBLISH_PENDING);
+				}
+			} catch (RuntimeException e) {
+				ConsoleUtil.error("站点 " + currentSite.getId() + " 发布状态同步异常：" + e.getMessage());
+				result.setBaseVO(BaseVO.SUCCESS, PUBLISH_PENDING);
+			}
+		}
+		return result;
+	}
+
+	public static final String PUBLISH_PENDING = "网站页面已发布，发布状态同步尚未确认。下次成功生成整站时将再次通知网站访问服务。";
+
+	private GenerateSiteVO publishPages(HttpServletRequest request, Site currentSite, boolean useDatabase) {
 		int publishType = PublishUtil.getPublishType(currentSite);
 		if(publishType == PublishUtil.TYPE_SEO && AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)){
 			return SeparatedSitePublisher.publish(currentSite,

@@ -901,13 +901,6 @@ public class TemplateController extends BaseController {
 		}
 		
 		boolean seoPublish = PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO;
-		// SEO 直读公网机上的页面。使用原存储流程的站点继续按原规则刷新前台缓存。
-		if(!seoPublish && !AttachmentUtil.isMode(AttachmentUtil.MODE_LOCAL_FILE)) {
-			SimpleSite simpleSite = new SimpleSite(site);
-			String content = new com.xnx3.wangmarket.domain.bean.PluginMQ(com.xnx3.wangmarket.admin.util.SessionUtil.getSite()).jsonAppend(net.sf.json.JSONObject.fromObject(com.xnx3.j2ee.util.EntityUtil.entityToMap(simpleSite))).toString();
-			com.xnx3.wangmarket.domain.mq.DomainMQ.send(CleanIOCacheMQListener.CLEAN_IO_CACHE_MQ_NAME, content);
-		}
-		
 		//生成整站成功，那么执行成功的插件
 		try {
 			GenerateSitePluginManage.generateSiteFinish(request, site, vo.getSiteColumnMap(), vo.getNewsMap(), vo.getNewsDataMap(), vo.getTemplate());
@@ -915,7 +908,11 @@ public class TemplateController extends BaseController {
 				| IllegalArgumentException | InvocationTargetException e) {
 			e.printStackTrace();
 			ConsoleUtil.error("生成整站时，插件 finish 接口的实现失败，但当前网站已正常生成成功！插件异常："+e.getMessage());
-			return publishPluginFailure(seoPublish, e);
+			BaseVO failed = publishPluginFailure(seoPublish, e);
+			if (com.xnx3.wangmarket.admin.service.impl.TemplateServiceImpl.PUBLISH_PENDING.equals(vo.getInfo())) {
+				failed.setBaseVO(failed.getResult(), vo.getInfo() + failed.getInfo());
+			}
+			return failed;
 		}
 		
 		return success(vo.getInfo());
