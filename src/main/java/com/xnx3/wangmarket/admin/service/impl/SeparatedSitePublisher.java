@@ -261,7 +261,7 @@ public final class SeparatedSitePublisher {
 	}
 
 	/** 安装向导使用待验证的配置，连接成功前不修改在用的 SSH 参数。 */
-	static Session newSession(PublishConfig config) throws IOException, JSchException {
+	public static Session newSession(PublishConfig config) throws IOException, JSchException {
 		if (config.host.isEmpty() || config.username.isEmpty() || config.password.isEmpty()) {
 			throw new IOException("请在 application.properties 中填写 cloud.server.sftp.host、"
 					+ "cloud.server.sftp.username 和 cloud.server.sftp.password");
@@ -618,7 +618,8 @@ public final class SeparatedSitePublisher {
 		run(session, command, step, null);
 	}
 
-	static String run(Session session, String command, String step, byte[] input)
+	/** 提供给同一 SSH 会话内的发布操作和模板库插件，统一处理超时和错误信息。 */
+	public static String run(Session session, String command, String step, byte[] input)
 			throws JSchException, IOException, InterruptedException {
 		ChannelExec channel = (ChannelExec) session.openChannel("exec");
 		try {
