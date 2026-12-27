@@ -239,19 +239,6 @@ public class NewsController extends BaseController {
 		sqlService.save(news);
 		if(news.getId() > 0){
 			//成功
-			if(oldHtmlPageName != null && !oldHtmlPageName.equals(news.getHtmlPageName())) {
-				//文章改名或从自定义名称恢复为 ID 名称时，删除旧文件，避免旧地址继续保留并造成重复页面。
-				try {
-					BaseVO cleanup = NewsFileUtil.deleteHtmlPage(news, oldHtmlPageName);
-					if(cleanup.getResult() != BaseVO.SUCCESS){
-						ConsoleUtil.error("文章已保存，旧 HTML 页面未清理：" + cleanup.getInfo());
-					}
-				} catch (Exception e) {
-					// 清理旧文件失败不影响文章已经保存成功，记录日志供存储配置排查。
-					ConsoleUtil.error("清理文章旧 HTML 页面时异常，但文章已保存成功。异常信息："+e.getMessage());
-				}
-			}
-			
 			//v6.1增加，更新当前网站的文章数
 			newsService.updateSiteNewsSize(news.getSiteid());
 			
@@ -339,7 +326,20 @@ public class NewsController extends BaseController {
 			}else{
 //				return success(model, "保存成功！","news/listForTemplate.do?cid="+news.getCid());
 			}
-			return success(news.getId()+"");
+			NewsVO result = new NewsVO();
+			result.setBaseVO(BaseVO.SUCCESS, String.valueOf(news.getId()));
+			// 正文和文章都已保存后再清理旧地址。独立页面的实际文件名由栏目决定。
+			if (oldHtmlPageName != null && !oldHtmlPageName.equals(news.getHtmlPageName())
+					&& !SiteColumn.TYPE_PAGE.equals(siteColumn.getType()) && !SiteColumn.TYPE_ALONEPAGE.equals(siteColumn.getType())) {
+				BaseVO cleanup = NewsFileUtil.deleteHtmlPage(news, oldHtmlPageName);
+				if (cleanup.getResult() != BaseVO.SUCCESS) {
+					ConsoleUtil.error("站点 " + news.getSiteid() + " 文章 " + news.getId()
+							+ " 清理 " + oldHtmlPageName + ".html 失败：" + cleanup.getInfo());
+					result.setPageCleanupWarning("文章已保存，旧 HTML 页面清理失败："
+							+ org.springframework.web.util.HtmlUtils.htmlEscape(cleanup.getInfo()));
+				}
+			}
+			return result;
 		}else{
 			return error("保存失败！");
 		}

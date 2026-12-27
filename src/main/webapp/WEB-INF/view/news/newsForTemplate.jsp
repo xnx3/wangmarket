@@ -233,7 +233,11 @@ layui.use(['form', 'layedit', 'laydate'], function(){
 						}catch(err){ console.log(err); }
 					}
 					
-					parent.msg.success('保存成功');
+					if (data.pageCleanupWarning) {
+						parent.msg.failure(data.pageCleanupWarning);
+					} else {
+						parent.msg.success('保存成功');
+					}
 					if('${siteColumn.type}' == '3' || '${siteColumn.type}' == '8'){
 						//如果是独立页面，那就只是进入内容管理刚进入时，提示选择要修改哪个栏目的样子
 						window.location.href='listForTemplate.do';
@@ -297,4 +301,4 @@ try{
 }
 </script>
 
-<jsp:include page="/wm/common/foot.jsp"></jsp:include> 
+<jsp:include page="/wm/common/foot.jsp"></jsp:include>
