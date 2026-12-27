@@ -23,6 +23,7 @@ import com.xnx3.wangmarket.admin.G;
 import com.xnx3.wangmarket.admin.entity.News;
 import com.xnx3.wangmarket.admin.entity.NewsData;
 import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.service.NewsService;
 import com.xnx3.wangmarket.admin.util.NewsFileUtil;
 
@@ -152,6 +153,10 @@ public class AdminNewsController extends BaseController {
 		}
 		ActionLogUtil.insert(request, news.getId(), "查看此条文章的网站前端，对外的网站文章页面", news.getTitle());
 		//后台预览使用文章实际页面名称；未设置自定义名称时由实体回退到文章 ID。
-		return redirect("http://"+Func.getDomain(site)+"/"+news.getHtmlPageName()+".html");
+		String url = DomainUtil.publicUrl(site);
+		if (url.isEmpty()) {
+			return error(model, "请先绑定域名，再预览网站");
+		}
+		return redirect(url + news.getHtmlPageName() + ".html");
 	}
 }

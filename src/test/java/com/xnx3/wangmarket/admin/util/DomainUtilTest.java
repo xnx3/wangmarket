@@ -19,4 +19,11 @@ public class DomainUtilTest {
 		assertEquals(Collections.singleton("alias.cn"),
 				DomainUtil.domains(null, null, "example.com", Collections.singleton("Alias.CN.")));
 	}
+
+	@Test
+	public void websiteUrlUsesTheWebsitePortAndRequiresADomain() {
+		assertEquals("http://example.com/", DomainUtil.websiteUrl("example.com", 80));
+		assertEquals("http://s1.example.com:8090/", DomainUtil.websiteUrl("s1.example.com", 8090));
+		assertEquals("", DomainUtil.websiteUrl("", 8090));
+	}
 }

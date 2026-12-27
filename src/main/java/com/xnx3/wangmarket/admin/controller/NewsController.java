@@ -36,6 +36,7 @@ import com.xnx3.wangmarket.admin.cache.pc.IndexNews;
 import com.xnx3.wangmarket.admin.entity.News;
 import com.xnx3.wangmarket.admin.entity.NewsData;
 import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.entity.SiteColumn;
 import com.xnx3.wangmarket.admin.pluginManage.interfaces.manage.NewsEditPluginManage;
 import com.xnx3.wangmarket.admin.pluginManage.interfaces.manage.NewsPluginManage;
@@ -638,8 +639,11 @@ public class NewsController extends BaseController {
 			@RequestParam(value = "cid", required = false , defaultValue="0") int cid,
 			@RequestParam(value = "type", required = false , defaultValue="0") short type){
 		String generateUrlRule = "id";	//url生成模式，分id、code
-		Site site = getSite();
-		String url = "http://"+Func.getDomain(site)+"/";
+		Site site = sqlService.findById(Site.class, getSiteId());
+		String url = DomainUtil.publicUrl(site);
+		if (url.isEmpty()) {
+			return error(model, "请先绑定域名，再预览网站");
+		}
 		
 		//从栏目缓存中，取出栏目信息
 		Map<Integer, SiteColumn> columnMap = siteColumnService.getSiteColumnMapByCache();
@@ -648,7 +652,7 @@ public class NewsController extends BaseController {
 			return error(model, "文章所属栏目未发现");
 		}
 		if(sc.getUseGenerateView() - SiteColumn.USED_UNABLE == 0){
-			return error(model, "该文章所属的栏目，设置了不生成文章详情页，正在跳至列表页",sc.getCodeName()+".html?domain="+site.getDomain()+"."+G.getFirstAutoAssignDomain());
+			return error(model, "该文章所属的栏目，设置了不生成文章详情页，正在跳至列表页",url + sc.getCodeName() + ".html");
 		}
 		if(site.getClient() - Site.CLIENT_CMS == 0){
 			//如果是CMS模式网站，则需要判断
@@ -693,7 +697,7 @@ public class NewsController extends BaseController {
 		}
 		
 		ActionLogUtil.insert(request, newsId, "网站管理后台查看文章页面", url);
-		return redirect(fileName+".html?domain="+site.getDomain()+"."+G.getFirstAutoAssignDomain());
+		return redirect(url);
 	}
 	
 

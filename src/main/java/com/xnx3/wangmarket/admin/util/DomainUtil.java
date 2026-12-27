@@ -110,4 +110,14 @@ public class DomainUtil {
 		}
 		return names.isEmpty() ? "" : names.iterator().next();
 	}
+
+	/** 预览和本地附件共用访问地址。后台可独立部署，端口由网站服务器提供。 */
+	public static String publicUrl(Site site) {
+		String domain = getDomain(site);
+		return websiteUrl(domain, com.xnx3.wangmarket.system.PublishUtil.getWebsitePort());
+	}
+
+	static String websiteUrl(String domain, int port) {
+		return domain.isEmpty() ? "" : "http://" + domain + (port == 80 ? "" : ":" + port) + "/";
+	}
 }

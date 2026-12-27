@@ -438,8 +438,8 @@ public final class SeparatedSitePublisher {
 
 	static String syncUploadedAttachment(Site site, String localRoot, String storagePath, AttachmentType type,
 			AttachmentUpload upload) throws IOException {
-		String domain = DomainUtil.getDomain(site);
-		if (domain == null || domain.isEmpty()) {
+		String url = DomainUtil.publicUrl(site);
+		if (url.isEmpty()) {
 			throw new IOException("请先绑定域名，再上传图片或附件");
 		}
 		String sitePrefix = "site/" + site.getId() + "/";
@@ -467,7 +467,7 @@ public final class SeparatedSitePublisher {
 			throw new IOException("公网附件上传失败：" + (reason == null ? e.getClass().getSimpleName() : reason), e);
 		}
 		// 目前分离发布按 HTTP 提供访问，路径编码用于兼容合法的非 ASCII 文件名。
-		return UriComponentsBuilder.fromHttpUrl("http://" + domain).path("/" + relativePath).build().encode().toUriString();
+		return UriComponentsBuilder.fromHttpUrl(url).path(relativePath).build().encode().toUriString();
 	}
 
 	/** 公网同步只接收和编辑器一致的图片类型，并用文件内容检查实际格式。 */

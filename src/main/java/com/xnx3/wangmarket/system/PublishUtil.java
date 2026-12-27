@@ -22,6 +22,20 @@ public final class PublishUtil {
 	// 启动时读取一次。安装向导成功保存后整体切换，发布和附件上传无需重复读磁盘。
 	private static volatile PublishConfig config = PublishConfig.load();
 
+	// 管理后台可能通过独立的内网端口访问，网站地址始终使用网站服务器配置的端口。
+	private static volatile int websitePort = 80;
+
+	public static int getWebsitePort() {
+		return websitePort;
+	}
+
+	public static void setWebsitePort(int port) {
+		if (port < 1 || port > 65535) {
+			throw new IllegalArgumentException("网站访问端口无效");
+		}
+		websitePort = port;
+	}
+
 	public static PublishConfig getConfig() {
 		return config;
 	}

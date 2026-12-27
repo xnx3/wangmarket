@@ -41,6 +41,7 @@ import com.xnx3.wangmarket.admin.entity.InputModel;
 import com.xnx3.wangmarket.admin.entity.News;
 import com.xnx3.wangmarket.admin.entity.NewsData;
 import com.xnx3.wangmarket.admin.entity.Site;
+import com.xnx3.wangmarket.admin.util.DomainUtil;
 import com.xnx3.wangmarket.admin.entity.SiteColumn;
 import com.xnx3.wangmarket.admin.entity.TemplatePage;
 import com.xnx3.wangmarket.admin.service.InputModelService;
@@ -158,6 +159,7 @@ public class ColumnController extends BaseController {
 		model.addAttribute("list", list);
 		//将分页信息传到页面以供显示
 		model.addAttribute("site", getSite());
+		model.addAttribute("previewUrl", DomainUtil.publicUrl(sqlService.findById(Site.class, getSiteId())));
 		return "column/popupListForTemplate";
 	}
 	

@@ -26,7 +26,7 @@
 		<!-- display 显示或者隐藏，是否在导航中显示。若为0，则不加入排序 -->
 		<c:forEach items="${list}" var="siteColumnTreeVO">
 			<tr id="${siteColumnTreeVO.siteColumn.id }">
-				<td width="220" onclick="javascript:window.open('/${siteColumnTreeVO.siteColumn.codeName }.html?domain=${site.domain }.<%=G.getFirstAutoAssignDomain() %>');" style="cursor: pointer;" class="ignore">${siteColumnTreeVO.siteColumn.name }</td>
+				<td width="220" onclick="javascript:'${previewUrl}' ? window.open('${previewUrl}${siteColumnTreeVO.siteColumn.codeName }.html') : alert('请先绑定域名，再预览网站');" style="cursor: pointer;" class="ignore">${siteColumnTreeVO.siteColumn.name }</td>
 				<td class="ignore">${siteColumnTreeVO.siteColumn.codeName }</td>
 				<td width="120"><script type="text/javascript">document.write(type['${siteColumnTreeVO.siteColumn.type}']);</script></td>
 				<td width="80"><script type="text/javascript">document.write(used['${siteColumnTreeVO.siteColumn.templateCodeColumnUsed}']);</script></td>
@@ -42,7 +42,7 @@
 			<c:if test="${not empty siteColumnTreeVO.list }">
 				<c:forEach items="${siteColumnTreeVO.list}" var="subSCT">
 					<tr id="${subSCT.siteColumn.id }">
-						<td width="220" onclick="javascript:window.open('/${subSCT.siteColumn.codeName }.html?domain=${site.domain }.<%=G.getFirstAutoAssignDomain() %>');" style="cursor: pointer;" class="ignore"><span style="padding-left:20px;">${subSCT.siteColumn.name }</span></td>
+						<td width="220" onclick="javascript:'${previewUrl}' ? window.open('${previewUrl}${subSCT.siteColumn.codeName }.html') : alert('请先绑定域名，再预览网站');" style="cursor: pointer;" class="ignore"><span style="padding-left:20px;">${subSCT.siteColumn.name }</span></td>
 						<td class="ignore"><span style="padding-left:20px;">${subSCT.siteColumn.codeName }</span></td>
 						<td width="130"><script type="text/javascript">document.write(type['${subSCT.siteColumn.type}']);</script></td>
 						<td width="80"><script type="text/javascript">document.write(used['${subSCT.siteColumn.templateCodeColumnUsed}']);</script></td>
@@ -162,4 +162,4 @@ function updateRank(id,rank,name){
 }
 </script>
 
-<jsp:include page="/wm/common/foot.jsp"></jsp:include> 
+<jsp:include page="/wm/common/foot.jsp"></jsp:include>
