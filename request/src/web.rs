@@ -24,6 +24,7 @@ const MAX_PATH_BYTES: usize = 4096;
 const MAX_RANGE_HEADER_BYTES: usize = 128;
 
 pub struct Web {
+    pub origin: crate::origin::Origin,
     pub root: File,
     pub admin: Option<Authority>,
     pub backend: Client<HttpConnector, Incoming>,
@@ -93,6 +94,7 @@ impl Web {
         let Some(mut path) = relative_path(raw) else {
             return message(StatusCode::NOT_FOUND, "文件不存在", head);
         };
+        let website = matches!(route, Route::Website(_));
         let site = match route {
             Route::Website(site) => site,
             Route::Attachments => {
@@ -123,11 +125,11 @@ impl Web {
         };
         // 写盘故障期间照常提供文件，跳过日志字段复制和流量统计。
         if self.access.error().is_some() {
-            return self.serve_site(request, head, site, path).await;
+            return self.serve_site(request, head, site, path, website).await;
         }
         // 主域名与附加域名共用站点编号，日志保留本次访问使用的域名。
         let mut visit = self.access.begin(site.id, authority.host(), ip, &request);
-        let response = self.serve_site(request, head, site, path).await;
+        let response = self.serve_site(request, head, site, path, website).await;
         visit.set_status(response.status().as_u16());
         if head || !response.status().is_success() {
             return response;
@@ -232,6 +234,7 @@ impl Web {
         head: bool,
         site: Arc<Site>,
         path: String,
+        website: bool,
     ) -> Response<Body> {
         if site.frozen {
             return message(StatusCode::FORBIDDEN, "网站已冻结", head);
@@ -257,10 +260,39 @@ impl Web {
             Ok(root) => root,
             Err(_) => return message(StatusCode::SERVICE_UNAVAILABLE, "网站暂不可用", head),
         };
-        let opened = tokio::task::spawn_blocking(move || {
-            open_asset(&root, &site.id.to_string(), &path, trailing_slash)
-        })
-        .await;
+        let id = site.id;
+        let read = || {
+            let path = path.clone();
+            let file = root.try_clone();
+            tokio::task::spawn_blocking(move || {
+                open_asset(&file?, &id.to_string(), &path, trailing_slash)
+            })
+        };
+        let mut opened = read().await;
+        // 只有网站入口中确认缺失的旧页面才回源。附件、目录和本地权限错误不触发网络请求。
+        let page = if path.is_empty() { "index.html" } else { &path };
+        if website
+            && (!trailing_slash || path.is_empty())
+            && !page.starts_with("fileupload/")
+            && (page.ends_with(".html") || page.ends_with(".txt") || page == "sitemap.xml")
+            && matches!(&opened, Ok(Err(err)) if err.kind() == io::ErrorKind::NotFound)
+            && self.sites.origin(id).is_some()
+        {
+            let fetched = tokio::time::timeout(
+                Duration::from_secs(30),
+                self.origin.fetch(&self.sites, &root, id, page),
+            )
+            .await;
+            // 下载期间可能已完成整站发布，即使云端出错也优先返回最新本地页面。
+            opened = read().await;
+            if !matches!(&opened, Ok(Ok(_))) && !matches!(fetched, Ok(Ok(()))) {
+                return message(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "云端页面暂时无法读取",
+                    head,
+                );
+            }
+        }
         match opened {
             Ok(Ok(Asset::File(file, metadata, name))) => {
                 file_response(file, metadata, &name, request.headers(), head).await

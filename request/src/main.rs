@@ -1,5 +1,6 @@
 mod access;
 mod config;
+mod origin;
 mod sites;
 mod traffic;
 mod web;
@@ -163,6 +164,7 @@ async fn serve() -> io::Result<()> {
     let (control, _instance_lock) = bind_control(&socket_path)?;
     let sites = Arc::new(Sites::load(state_path)?);
     let web = Arc::new(web::Web {
+        origin: origin::Origin::new(),
         templates: root_path.with_file_name("websiteTemplate"),
         root: File::open(root_path)?,
         admin: config.admin,

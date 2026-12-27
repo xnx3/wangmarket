@@ -357,6 +357,51 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     assert!(request("www.example.com", "/fileupload/photo.png", "")?.ends_with("photo"));
     assert!(root.join("42").is_dir());
 
+    // 云端仅收到完整的 GET，分段下载和多域名复用均在本地完成。
+    let origin = TcpListener::bind("127.0.0.1:0")?;
+    update(
+        "system",
+        json!({"origin":format!("http://{}/old/",origin.local_addr()?)}),
+    )?;
+    let worker = thread::spawn(move || -> io::Result<()> {
+        for (name, status) in [
+            ("before.html", "200 OK"),
+            ("missing.txt", "404 Not Found"),
+            ("retry.html", "503 Unavailable"),
+            ("retry.html", "200 OK"),
+        ] {
+            let (mut stream, _) = origin.accept()?;
+            let mut buf = [0; 2048];
+            let size = stream.read(&mut buf)?;
+            let raw = String::from_utf8_lossy(&buf[..size]);
+            assert!(raw.starts_with(&format!("GET /old/site/42/{name} HTTP/1.1")));
+            assert!(!raw.to_lowercase().contains("range:"));
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef"
+            )?;
+        }
+        Ok(())
+    });
+    assert!(request(
+        "www.example.com",
+        "/before.html?v=1",
+        "Range: bytes=1-2\r\n"
+    )?
+    .ends_with("bc"));
+    assert!(request("rebound.example.com", "/before.html", "")?.ends_with("abcdef"));
+    for _ in 0..2 {
+        assert!(request("www.example.com", "/missing.txt", "")?.starts_with("HTTP/1.1 404"));
+    }
+    fs::write(directory.join("missing.txt"), "new")?;
+    assert!(request("www.example.com", "/missing.txt", "")?.ends_with("new"));
+    assert!(request("www.example.com", "/retry.html", "")?.starts_with("HTTP/1.1 503"));
+    assert!(request("www.example.com", "/retry.html", "")?.ends_with("abcdef"));
+    worker.join().unwrap()?;
+    record["full_site_published"] = json!(true);
+    update("sync", record.clone())?;
+    assert!(request("www.example.com", "/other.html", "")?.starts_with("HTTP/1.1 404"));
+
     record["domains"] = json!([]);
     update("sync", record)?;
     assert!(request("www.example.com", "/", "")?.ends_with("网站不存在"));

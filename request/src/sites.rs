@@ -96,6 +96,19 @@ impl Registry {
         if system.admin.is_some() && system.admin == system.attachments {
             return Err(invalid("后台和独立附件入口不能使用同一域名"));
         }
+        if let Some(base) = &system.origin {
+            let uri = base
+                .parse::<hyper::Uri>()
+                .map_err(|_| invalid("云存储地址无效"))?;
+            let host = uri.host().ok_or_else(|| invalid("云存储地址缺少主机名"))?;
+            if !matches!(uri.scheme_str(), Some("http" | "https"))
+                || uri.query().is_some()
+                || base.contains('@')
+                || domains.contains_key(&host.to_ascii_lowercase())
+            {
+                return Err(invalid("请配置独立的 HTTP 或 HTTPS 云存储公开地址"));
+            }
+        }
         Ok(Self {
             system,
             sites,
@@ -178,6 +191,16 @@ impl Sites {
                 .cloned()
                 .map_or(Route::Unknown, Route::Website)
         }
+    }
+
+    /// 下载前和写入前均复查，防止用已经撤销的云端地址或已发布站点的历史文件。
+    pub fn origin(&self, id: u32) -> Option<String> {
+        let map = self.registry.read().unwrap();
+        let site = map.sites.get(&id)?;
+        if site.full_site_published || site.frozen {
+            return None;
+        }
+        map.system.origin.clone()
     }
 
     pub fn by_id(&self, id: u32) -> Option<Arc<Site>> {
