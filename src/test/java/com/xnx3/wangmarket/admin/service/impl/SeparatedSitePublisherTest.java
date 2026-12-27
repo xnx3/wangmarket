@@ -91,7 +91,7 @@ public class SeparatedSitePublisherTest {
 				throw new AssertionError("未绑定域名时不应开始生成");
 			});
 			assertEquals(BaseVO.FAILURE, result.getResult());
-			assertTrue(result.getInfo().contains("先绑定有效域名，再生成整站"));
+			assertTrue(result.getInfo().contains("先绑定域名，再生成整站"));
 		}
 		site.setBindDomain(" EXAMPLE.COM ");
 		assertEquals("/mnt/wangmarket/site/14", SeparatedSitePublisher.deploymentDirectory(site));
@@ -308,7 +308,7 @@ public class SeparatedSitePublisherTest {
 				site, localRoot(), path, AttachmentType.IMAGE, (file, root, target) -> {
 					throw new AssertionError("域名已解绑时不能向公网机上传图片");
 				}));
-		assertTrue(error.getMessage().contains("绑定有效域名"));
+		assertTrue(error.getMessage().contains("绑定域名"));
 		assertTrue(Files.isRegularFile(source));
 	}
 

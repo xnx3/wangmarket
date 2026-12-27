@@ -871,26 +871,15 @@ public class TemplateController extends BaseController {
 	public BaseVO refreshForTemplate(Model model,HttpServletRequest request){
 		ActionLogUtil.insert(request, "CMS模式下，刷新生成整站");
 		Site site = getSite();
-		if (site != null && PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO) {
-			// 用数据库中的发布方式和域名选生成目录，避免使用其他会话变更前的配置。
-			site = sqlService.findById(Site.class, site.getId());
-			if (site == null) {
-				return error("当前站点不存在，请重新登录");
-			}
-			if (PublishUtil.getPublishType(site) == PublishUtil.TYPE_SEO) {
-				// 在调用生成前插件之前拦截，防止插件或生成器写出未绑定站点的文件。
-				String domainError = PublishUtil.getDomainError(site, "生成整站");
-				if (domainError != null) {
-					return error(domainError);
-				}
-			}
+		// 在生成前插件运行之前重读站点，避免其他会话刚刚解绑最后一个域名。
+		if (site == null || (site = sqlService.findById(Site.class, site.getId())) == null) {
+			return error("当前站点不存在，请重新登录");
 		}
-		
-		//提前判断一下，是否使用的是阿里云OSS存储，并且没有配置OSS
-//		if(AttachmentUtil.isMode(AttachmentUtil.MODE_ALIYUN_OSS) && OSSUtil.getOSSClient() == null){
-//			return error("请先访问 /install/index.do 进行安装，此依赖OSS使用");
-//		}
-		
+		String domainError = PublishUtil.getDomainError(site, "生成整站");
+		if (domainError != null) {
+			return error(domainError);
+		}
+
 		try {
 			BaseVO vo = GenerateSitePluginManage.generateSiteBefore(request, site);
 			if(vo.getResult() - BaseVO.FAILURE == 0){

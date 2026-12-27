@@ -49,16 +49,16 @@ public final class PublishUtil {
 
 	/** 生成与上传共用域名要求，提示调用方在开始写文件前结束本次操作。 */
 	public static String getDomainError(Site site, String operation) {
-		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
-		if (domain == null || domain.isEmpty()) {
-			return "SEO 分离发布请先绑定有效域名，再" + operation;
+		if (DomainUtil.getDomain(site).isEmpty()) {
+			return "请先绑定域名，再" + operation;
 		}
 		return null;
 	}
 
 	/** 站点附件落盘前按数据库中的实际发布方式和域名校验，兼容其他会话刚完成绑定的情况。 */
 	public static String getAttachmentUploadError(Site site) {
-		if (site == null || site.getId() == null || config.type != TYPE_SEO) {
+		if (site == null || site.getId() == null || config.type != TYPE_SEO
+				|| !(com.xnx3.j2ee.util.AttachmentUtil.getStorageMode() instanceof cn.zvo.fileupload.storage.local.LocalStorage)) {
 			return null;
 		}
 		Site currentSite = SpringUtil.getSqlService().findById(Site.class, site.getId());

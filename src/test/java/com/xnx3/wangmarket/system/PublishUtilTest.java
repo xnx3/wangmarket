@@ -15,7 +15,7 @@ public class PublishUtilTest {
 		Site site = new Site();
 		for (String domain : new String[] {null, "", " ", "../invalid"}) {
 			site.setBindDomain(domain);
-			assertEquals("SEO 分离发布请先绑定有效域名，再上传图片或附件",
+			assertEquals("请先绑定域名，再上传图片或附件",
 					PublishUtil.getAttachmentUploadError(site, PublishUtil.TYPE_SEO));
 			assertNull(PublishUtil.getAttachmentUploadError(site, PublishUtil.TYPE_WANGMARKET));
 			assertNull(PublishUtil.getAttachmentUploadError(site, PublishUtil.TYPE_CUSTOM));

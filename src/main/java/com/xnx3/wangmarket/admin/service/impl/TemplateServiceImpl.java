@@ -1165,11 +1165,18 @@ public class TemplateServiceImpl implements TemplateService {
 	 */
 	public GenerateSiteVO generateSiteHTML(HttpServletRequest request, Site site){
 		boolean useDatabase = site != null;
-		Site currentSite = useDatabase ? site : SessionUtil.getSite();
+		Site selected = useDatabase ? site : SessionUtil.getSite();
+		Site currentSite = selected == null ? null : sqlDAO.findById(Site.class, selected.getId());
 		if(currentSite == null){
 			GenerateSiteVO vo = new GenerateSiteVO();
 			vo.setBaseVO(BaseVO.FAILURE, "尚未登陆");
 			return vo;
+		}
+		String domainError = PublishUtil.getDomainError(currentSite, "生成整站");
+		if (domainError != null) {
+			GenerateSiteVO failure = new GenerateSiteVO();
+			failure.setBaseVO(BaseVO.FAILURE, domainError);
+			return failure;
 		}
 		int publishType = PublishUtil.getPublishType(currentSite);
 		if(publishType == PublishUtil.TYPE_SEO){

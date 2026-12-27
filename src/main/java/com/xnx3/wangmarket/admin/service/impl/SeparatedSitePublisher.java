@@ -54,7 +54,6 @@ import cn.zvo.fileupload.storage.local.LocalStorage;
 public final class SeparatedSitePublisher {
 	private static final Logger LOGGER = Logger.getLogger(SeparatedSitePublisher.class.getName());
 	static final String WEB_ROOT = "/mnt/wangmarket/site/";
-	// 兼容升级前已生成的页面，旧目录只用于首次绑定和文章清理。
 	private static final String ARCHIVE_NAME = "html.zip";
 	static final int CONNECT_TIMEOUT = 15_000;
 	private static final int COMMAND_TIMEOUT = 120_000;
@@ -405,9 +404,9 @@ public final class SeparatedSitePublisher {
 
 	static String syncUploadedAttachment(Site site, String localRoot, String storagePath, AttachmentType type,
 			AttachmentUpload upload) throws IOException {
-		String domain = DomainUtil.normalizeBindDomain(site.getBindDomain());
+		String domain = DomainUtil.getDomain(site);
 		if (domain == null || domain.isEmpty()) {
-			throw new IOException("上传公网附件前，请先为站点绑定有效域名");
+			throw new IOException("请先绑定域名，再上传图片或附件");
 		}
 		String sitePrefix = "site/" + site.getId() + "/";
 		if (storagePath == null || !storagePath.startsWith(sitePrefix)) {

@@ -7,6 +7,8 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 import com.xnx3.j2ee.util.SystemUtil;
+import com.xnx3.j2ee.util.SpringUtil;
+import com.xnx3.wangmarket.admin.service.impl.SeoDomainBinding;
 import com.xnx3.wangmarket.admin.entity.Site;
 
 /**
@@ -102,6 +104,10 @@ public class DomainUtil {
 		}
 		Set<String> names = domains(site.getBindDomain(), site.getDomain(),
 				SystemUtil.get("AUTO_ASSIGN_DOMAIN"), java.util.Collections.emptyList());
+		// 仅主域名及自动域名均不可用时才查询可选插件表。
+		if (names.isEmpty() && site.getId() != null && site.getId() > 0 && SpringUtil.getApplicationContext() != null) {
+			names = domains(null, null, null, SpringUtil.getBean(SeoDomainBinding.class).aliases(site.getId()));
+		}
 		return names.isEmpty() ? "" : names.iterator().next();
 	}
 }

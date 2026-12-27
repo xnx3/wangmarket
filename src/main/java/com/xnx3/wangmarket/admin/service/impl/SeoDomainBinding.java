@@ -212,7 +212,7 @@ public class SeoDomainBinding {
 		return BaseVO.success();
 	}
 
-	private List<String> aliases(int siteId) {
+	public List<String> aliases(int siteId) {
 		return hasAliasTable() ? jdbcTemplate.queryForList("SELECT domain FROM " + ALIAS_TABLE + " WHERE siteid = ?",
 				String.class, siteId) : Collections.emptyList();
 	}
