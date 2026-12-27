@@ -231,6 +231,13 @@
 	        <artifactId>jsch</artifactId>
 	        <version>0.1.55</version>
 	    </dependency>
+		<!-- 用实际 Hibernate 查询验证栏目删除的事务范围，仅测试时加载内存数据库。 -->
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<version>2.2.220</version>
+			<scope>test</scope>
+		</dependency>
 	    <dependency>
 	        <groupId>junit</groupId>
 	        <artifactId>junit</artifactId>
