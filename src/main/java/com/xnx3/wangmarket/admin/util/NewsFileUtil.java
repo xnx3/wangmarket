@@ -16,24 +16,9 @@ import com.xnx3.wangmarket.system.PublishUtil;
 import cn.zvo.fileupload.StorageInterface;
 import cn.zvo.fileupload.storage.local.LocalStorage;
 
-/** 文章头图及静态页面的统一清理。 */
+/** 文章静态页面的统一清理。 */
 public final class NewsFileUtil {
     private NewsFileUtil() { }
-
-    public static BaseVO deleteTitlePicture(News news) {
-        String picture = news.getTitlepic();
-        if (picture == null || picture.length() == 0
-                || picture.regionMatches(true, 0, "http://", 0, 7)
-                || picture.regionMatches(true, 0, "https://", 0, 8)
-                || picture.startsWith("//")) {
-            return BaseVO.success();
-        }
-        String pathError = SitePageUtil.relativePathError(picture, "头图文件路径");
-        if (pathError != null) {
-            return BaseVO.failure(pathError);
-        }
-        return deleteFile(news.getSiteid(), "news/" + picture);
-    }
 
     /** 按文章所属站点的发布方式清理页面，pageName 不带 .html 后缀。 */
     public static BaseVO deleteHtmlPage(News news, String pageName) {

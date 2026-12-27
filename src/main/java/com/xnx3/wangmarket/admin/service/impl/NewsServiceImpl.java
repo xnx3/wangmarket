@@ -401,9 +401,9 @@ public class NewsServiceImpl implements NewsService {
 			return baseVO;
 		}
 		
-		Site site = SessionUtil.getSite();
-		//需要验证此信息是本人发布
+		// 总后台按权限管理其他站点的文章，站点后台才读取当前会话进行归属校验。
 		if(authCheck){
+			Site site = SessionUtil.getSite();
 			if(news.getSiteid() - site.getId() != 0){
 				baseVO.setBaseVO(BaseVO.FAILURE, "信息不属于你，无权删除");
 				return baseVO;
@@ -435,21 +435,12 @@ public class NewsServiceImpl implements NewsService {
 	}
 		
 	private void cleanDeletedNewsFiles(News news, NewsVO deletion){
-		// 数据库提交后执行文件清理，保留文章删除结果并记录清理异常。
-		com.xnx3.j2ee.vo.BaseVO pictureCleanup = NewsFileUtil.deleteTitlePicture(news);
-		com.xnx3.j2ee.vo.BaseVO pageCleanup = NewsFileUtil.deleteHtmlPage(news, news.getHtmlPageName());
-		StringBuilder warnings = new StringBuilder();
-		if(pictureCleanup.getResult() != BaseVO.SUCCESS){
-			warnings.append("；头图未清理：").append(pictureCleanup.getInfo());
-		}
-		if(pageCleanup.getResult() != BaseVO.SUCCESS){
-			warnings.append("；HTML 页面未清理：").append(pageCleanup.getInfo());
-			// 后台提示支持 HTML，清理原因按纯文本显示。文章删除状态仍为成功。
-			deletion.setPageCleanupWarning("文章已删除，HTML 页面清理失败："
-					+ HtmlUtils.htmlEscape(pageCleanup.getInfo()));
-		}
-		if(warnings.length() > 0){
-			ConsoleUtil.error("删除文章 " + news.getId() + " 后的文件清理提示：" + warnings);
+		// 头图和正文引用的附件可能由多篇文章共用，事务提交后只清理本篇文章的 HTML。
+		BaseVO cleanup = NewsFileUtil.deleteHtmlPage(news, news.getHtmlPageName());
+		if (cleanup.getResult() != BaseVO.SUCCESS) {
+			ConsoleUtil.error("站点 " + news.getSiteid() + " 删除文章 " + news.getId()
+					+ " 后清理 " + news.getHtmlPageName() + ".html 失败：" + cleanup.getInfo());
+			deletion.setPageCleanupWarning("文章已删除，HTML 页面清理失败：" + HtmlUtils.htmlEscape(cleanup.getInfo()));
 		}
 	}
 
