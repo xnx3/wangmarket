@@ -54,7 +54,7 @@ import cn.zvo.fileupload.storage.local.LocalStorage;
  */
 public final class SeparatedSitePublisher {
 	private static final Logger LOGGER = Logger.getLogger(SeparatedSitePublisher.class.getName());
-	static final String WEB_ROOT = "/mnt/wangmarket/site/";
+	public static final String WEB_ROOT = "/mnt/wangmarket/site/";
 	private static final String ARCHIVE_NAME = "html.zip";
 	static final int CONNECT_TIMEOUT = 15_000;
 	private static final int COMMAND_TIMEOUT = 120_000;
@@ -323,7 +323,13 @@ public final class SeparatedSitePublisher {
 		return deletePublishedPage(site, filename, path -> withPublishedSftp(channel -> channel.rm(path)));
 	}
 
-	static BaseVO deletePublishedPage(Site site, String filename, RemoteFileDelete delete) {
+	/** 按栏目复用同一通道。单个页面失败交给调用方处理，其余文件继续使用原连接。 */
+	public static void withPageDelete(java.util.function.Consumer<RemoteFileDelete> operation)
+			throws IOException, JSchException, SftpException {
+		withPublishedSftp(channel -> operation.accept(channel::rm));
+	}
+
+	public static BaseVO deletePublishedPage(Site site, String filename, RemoteFileDelete delete) {
 		String pathError = SitePageUtil.relativePathError(filename, "文章 HTML 文件名");
 		if (pathError != null) {
 			return BaseVO.failure(pathError);
@@ -346,7 +352,7 @@ public final class SeparatedSitePublisher {
 	}
 
 	@FunctionalInterface
-	interface RemoteFileDelete {
+	public interface RemoteFileDelete {
 		void remove(String path) throws IOException, JSchException, SftpException;
 	}
 
