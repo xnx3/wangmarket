@@ -1042,6 +1042,25 @@ public class ColumnController extends BaseController {
 		return success(model, "重置栏目排序成功", Func.getConsoleRedirectUrl());
 	}
 	
+	/** 只查询当前网站的信息列表，包含隐藏信息。数量用于提示，删除时按实际内容处理。 */
+	@RequestMapping(value="newsCount${url.suffix}", method=RequestMethod.POST)
+	@ResponseBody
+	public BaseVO newsCount(@RequestParam("id") int id) {
+		SiteColumn column = sqlService.findById(SiteColumn.class, id);
+		if (column == null || !column.getSiteid().equals(getSite().getId()) || !isList(column.getType())) {
+			return error("请选择本站的信息列表栏目");
+		}
+		if (siteColumnService.hasChildren(column)) {
+			return error("该栏目下还有子栏目，请先删除或移动子栏目。");
+		}
+		int count = sqlService.count("news", "WHERE siteid = " + column.getSiteid() + " AND cid = " + id);
+		return success(String.valueOf(count));
+	}
+
+	static boolean isList(Short type) {
+		return SiteColumn.TYPE_LIST.equals(type) || SiteColumn.TYPE_NEWS.equals(type) || SiteColumn.TYPE_IMAGENEWS.equals(type);
+	}
+
 	/**
 	 * 删除栏目
 	 * @param id 要删除的栏目的id

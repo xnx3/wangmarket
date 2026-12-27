@@ -34,7 +34,7 @@
 				<td width="160">
 					<botton class="layui-btn layui-btn-sm" onclick="editColumn('${siteColumnTreeVO.siteColumn.id }',true);" style="margin-left: 3px;"><i class="layui-icon">&#xe630;</i></botton>
 					<botton class="layui-btn layui-btn-sm" onclick="editColumn('${siteColumnTreeVO.siteColumn.id }',false);" style="margin-left: 3px;"><i class="layui-icon">&#xe642;</i></botton>
-					<botton class="layui-btn layui-btn-sm" onclick="deleteColumn('${siteColumnTreeVO.siteColumn.id }', '${siteColumnTreeVO.siteColumn.name }');" style="margin-left: 3px;"><i class="layui-icon">&#xe640;</i></botton>
+					<botton class="layui-btn layui-btn-sm" onclick="deleteColumn('${siteColumnTreeVO.siteColumn.id }', this.closest('tr').querySelector('td[onclick]').textContent, '${siteColumnTreeVO.siteColumn.type}');" style="margin-left: 3px;"><i class="layui-icon">&#xe640;</i></botton>
 				</td>
 			</tr>
 		
@@ -50,7 +50,7 @@
 						<td width="160">
 							<botton class="layui-btn layui-btn-sm" onclick="editColumn('${subSCT.siteColumn.id }',true);" style="margin-left: 3px;"><i class="layui-icon">&#xe630;</i></botton>
 							<botton class="layui-btn layui-btn-sm" onclick="editColumn('${subSCT.siteColumn.id }',false);" style="margin-left: 3px;"><i class="layui-icon">&#xe642;</i></botton>
-							<botton class="layui-btn layui-btn-sm" onclick="deleteColumn('${subSCT.siteColumn.id }', '${subSCT.siteColumn.name }');" style="margin-left: 3px;"><i class="layui-icon">&#xe640;</i></botton>
+							<botton class="layui-btn layui-btn-sm" onclick="deleteColumn('${subSCT.siteColumn.id }', this.closest('tr').querySelector('td[onclick]').textContent, '${subSCT.siteColumn.type}');" style="margin-left: 3px;"><i class="layui-icon">&#xe640;</i></botton>
 						</td>
 					</tr>
 				</c:forEach>
@@ -99,22 +99,46 @@ function editColumn(siteColumnId, isCopy){
  * siteColumnId 要编辑的栏目的id
  * name 要删除的栏目的栏目名字
  */
-function deleteColumn(siteColumnId, name){
-	msg.confirm('确定要删除“'+name+'”吗? ', function(){
+function deleteColumn(siteColumnId, name, type){
+	function submitDelete(){
 		parent.msg.loading('删除中');
-		$.post('/column/delete.do?id='+siteColumnId,function(obj){
+		$.post('/column/delete.do', {id:siteColumnId}, function(obj){
 			parent.msg.close();
-			if(obj.result == '1'){
-				parent.msg.success("删除成功");
-				window.location.reload();	//刷新当前页
-		 	}else if(obj.result == '0'){
-				parent.msg.failure(obj.info);
-		 	}else{
-				parent.msg.failure('操作失败');
-		 	}
+			if(obj.result != 1){
+				parent.msg.failure(obj.info || '删除失败');
+				return;
+			}
+			if(obj.pageCleanupWarning) parent.msg.failure(obj.pageCleanupWarning);
+			else parent.msg.success("删除成功");
+			window.location.reload();
+		}).fail(function(){
+			parent.msg.close();
+			parent.msg.failure("删除请求失败，请刷新后核对栏目状态");
 		});
-	}, function(){
-	});
+	}
+
+	// 旧版新闻和图文栏目也属于信息列表。查询失败时停止操作。
+	const label = $('<span>').text(name).html();
+	if(!['1','2','7'].includes(type)){
+		msg.confirm('确定要删除「'+label+'」吗？', submitDelete);
+		return;
+	}
+	$.post('/column/newsCount.do', {id:siteColumnId}, function(obj){
+		if(obj.result != 1 || !/^\d+$/.test(obj.info)){
+			parent.msg.failure(obj.info || '获取信息条数失败');
+			return;
+		}
+		const count = Number(obj.info);
+		if(count === 0){
+			submitDelete();
+			return;
+		}
+		layer.confirm('确定永久删除「'+label+'」栏目及其中的 '+count.toLocaleString('zh-CN')+' 条信息吗？删除后无法恢复。',
+			{btn:['确认永久删除','取消']}, function(index){
+				layer.close(index);
+				submitDelete();
+			});
+	}).fail(function(){ parent.msg.failure("获取信息条数失败"); });
 }
 
 /**
