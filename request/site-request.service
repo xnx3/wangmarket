@@ -1,7 +1,7 @@
 [Unit]
 Description=Wangmarket SEO website access
 After=network.target
-RequiresMountsFor=/mnt/web /mnt/wangmarket
+RequiresMountsFor=/mnt/wangmarket
 
 [Service]
 User=wangmarket-seo

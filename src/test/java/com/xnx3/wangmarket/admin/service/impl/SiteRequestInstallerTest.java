@@ -41,9 +41,13 @@ public class SiteRequestInstallerTest {
 		String unit = new String(SiteRequestInstaller.resource("site-request.service"), StandardCharsets.UTF_8);
 		assertFalse(script.contains("\r"));
 		assertFalse(unit.contains("\r"));
+		assertTrue(script.contains("server.port=80"));
+		assertTrue(script.contains("server.admin.domain=$admin"));
+		assertTrue(script.contains("start-site-request.sh"));
+		assertFalse(script.contains("sport = :80"));
 		assertTrue(script.contains("x86_64"));
 		assertTrue(script.contains("install -d -o root -g root -m 0755 /mnt/wangmarket\n"));
-		assertTrue(script.contains("for path in /mnt/web /mnt/wangmarket/data /mnt/wangmarket/logs; do"));
+		assertTrue(script.contains("for path in /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/wangmarket/websiteTemplate; do"));
 		assertTrue(script.contains("install -d -o \"$account\" -g \"$account\" -m 0750 \"$path\""));
 		assertTrue(unit.contains("User=wangmarket-seo\n"));
 		assertTrue(unit.contains("ExecStart=/mnt/wangmarket/site-request serve\n"));

@@ -16,17 +16,27 @@ socket=/run/wangmarket-seo/control.sock
 service=site-request
 account=wangmarket-seo
 
-# 确认监听 80 的进程确实是本服务，并且发布账号能连接管理套接字。
+config=/mnt/wangmarket/config.properties
+starter=/mnt/wangmarket/start-site-request.sh
+# 与 Rust 配置一致，省略端口时使用 80。检查阶段不创建或修改文件。
+port=80
+if [ -f "$config" ]; then
+    port=$(awk -F= 'BEGIN {p=80} /^[[:space:]]*server[.]port[[:space:]]*=/ {p=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", p)} END {print p}' "$config")
+fi
+case "$port" in ''|*[!0-9]*) fail "$config 的 server.port 必须为 1 到 65535 的整数" ;; esac
+[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail "$config 的 server.port 超出范围"
+
+# 确认实际监听进程、管理套接字和发布目录均已就绪。
 ready() {
     pid=$(systemctl show -p MainPID "$service" | cut -d= -f2)
     [ "$pid" -gt 0 ] && [ "/proc/$pid/exe" -ef "$program" ] &&
-        [ -S "$socket" ] && [ -w "$socket" ] && [ -w /mnt/web ] &&
-        ss -ltnp 'sport = :80' | grep -q "pid=$pid,"
+        [ -S "$socket" ] && [ -w "$socket" ] && [ -w /mnt/wangmarket/site ] &&
+        ss -ltnp "sport = :$port" | grep -q "pid=$pid,"
 }
 
 if systemctl is-active --quiet "$service"; then
     ready && systemctl is-enabled --quiet "$service" ||
-        fail "已有访问服务，请检查 80 端口、管理权限及开机自启设置"
+        fail "已有访问服务，请检查 $port 端口、管理权限及开机自启设置"
     command -v unzip >/dev/null && command -v flock >/dev/null || fail "已有服务缺少发布工具，请检查 unzip 和 flock"
     echo existing
     exit 0
@@ -35,11 +45,11 @@ fi
 [ "$(id -u)" = 0 ] || fail "首次安装需要使用 root 账号"
 [ ! -e "$program" ] && [ ! -e "$unit" ] && ! systemctl cat "$service" >/dev/null 2>&1 ||
     fail "已存在未启动的访问服务，请检查后重新连接"
-# 用内核监听表判断端口，适用于尚未安装 ss 的精简系统。0050 是 80，0A 是 LISTEN。
-[ -r /proc/net/tcp ] || fail "无法检查 80 端口"
+# 用内核监听表判断端口，适用于尚未安装 ss 的精简系统。0A 是 LISTEN。
+[ -r /proc/net/tcp ] || fail "无法检查 $port 端口"
 for table in /proc/net/tcp /proc/net/tcp6; do
-    if [ -r "$table" ] && grep -Eq '^[[:space:]]*[0-9]+: [[:xdigit:]]+:0050 [^ ]+ 0A ' "$table"; then
-        fail "80 端口已被占用，请先释放该端口"
+    if [ -r "$table" ] && grep -Eq "^[[:space:]]*[0-9]+: [[:xdigit:]]+:$(printf '%04X' "$port") [^ ]+ 0A " "$table"; then
+        fail "$port 端口已被占用，请先释放该端口"
     fi
 done
 [ "$1" = install ] || { echo fresh; exit 0; }
@@ -68,8 +78,8 @@ fi
 exec 9>/run/site-request-install.lock
 flock -n 9 || fail "另一项安装正在进行"
 [ ! -e "$program" ] && [ ! -e "$unit" ] || fail "服务已存在，请重新测试连接"
-for path in /mnt/wangmarket /mnt/web /mnt/wangmarket/data /mnt/wangmarket/logs "$program" "$unit"; do
-    [ ! -L "$path" ] || fail "安装路径不能是符号链接"
+for path in /mnt/wangmarket /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/wangmarket/websiteTemplate "$config" "$starter" "$program" "$unit"; do
+    [ ! -L "$path" ] || fail "安装路径不能是符号链接：$path"
 done
 if ! id "$account" >/dev/null 2>&1; then
     useradd -r -U -M -s /sbin/nologin "$account"
@@ -77,12 +87,73 @@ fi
 [ "$(id -u "$account")" != 0 ] || fail "访问服务需要独立的普通系统账号"
 # 程序目录由 root 管理。访问账号只在站点目录、状态目录和日志目录中写入。
 install -d -o root -g root -m 0755 /mnt/wangmarket
-for path in /mnt/web /mnt/wangmarket/data /mnt/wangmarket/logs; do
+for path in /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/wangmarket/websiteTemplate; do
+    [ ! -e "$path" ] || [ -d "$path" ] || fail "$path 必须是目录"
     if [ ! -d "$path" ]; then
         install -d -o "$account" -g "$account" -m 0750 "$path"
     fi
-    runuser -u "$account" -- test -w "$path" || fail "请先为访问服务账号授予 $path 写权限"
+    for access in -r -w -x; do
+        runuser -u "$account" -- test "$access" "$path" || fail "访问服务账号缺少 $path 的 $access 权限"
+    done
 done
+
+# 仅首次生成默认配置。分离安装在向导明确选择后台转发之前留空。
+if [ ! -e "$config" ]; then
+    admin=127.0.0.1:8085
+    if [ "${3:-}" = separated ]; then admin=; fi
+    cat >"$config" <<CONFIG
+# 对外 HTTP 端口，修改后执行 ./start-site-request.sh
+server.port=80
+# 可选的管理后台地址，主机:端口。留空关闭转发。
+server.admin.domain=$admin
+# 明细保留天数，包含今天。0 表示永久保留。
+logs.retention.days=30
+CONFIG
+fi
+runuser -u "$account" -- test -r "$config" || fail "访问服务账号无法读取 $config"
+# 生成独立的后台启动脚本，不依赖安装时的临时目录。
+cat >"$starter" <<'START'
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+fail() {
+    echo "$1" >&2
+    exit 1
+}
+
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || fail "当前仅支持 Linux x86_64 服务器"
+[ -d /run/systemd/system ] && command -v systemctl >/dev/null || fail "需要使用 systemd 的 Linux 服务器"
+program=/mnt/wangmarket/site-request
+socket=/run/wangmarket-seo/control.sock
+service=site-request
+
+config=/mnt/wangmarket/config.properties
+# 与 Rust 配置一致，省略端口时使用 80。检查阶段不创建或修改文件。
+port=80
+if [ -f "$config" ]; then
+    port=$(awk -F= 'BEGIN {p=80} /^[[:space:]]*server[.]port[[:space:]]*=/ {p=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", p)} END {print p}' "$config")
+fi
+case "$port" in ''|*[!0-9]*) fail "$config 的 server.port 必须为 1 到 65535 的整数" ;; esac
+[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail "$config 的 server.port 超出范围"
+
+# 确认实际监听进程、管理套接字和发布目录均已就绪。
+ready() {
+    pid=$(systemctl show -p MainPID "$service" | cut -d= -f2)
+    [ "$pid" -gt 0 ] && [ "/proc/$pid/exe" -ef "$program" ] &&
+        [ -S "$socket" ] && [ -w "$socket" ] && [ -w /mnt/wangmarket/site ] &&
+        ss -ltnp "sport = :$port" | grep -q "pid=$pid,"
+}
+
+# 由 systemd 管理后台进程，关闭 SSH 后继续运行。
+systemctl restart "$service" || fail "重启失败，请查看 journalctl -u $service"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    if ready; then echo "网站访问服务已启动，公网端口 $port"; exit 0; fi
+    sleep 1
+done
+fail "服务未就绪，请检查 $port 端口及管理套接字"
+START
+chmod 0755 "$starter"
 
 # 首次安装未通过启动检查时，只撤回本次创建的服务和程序，保留站点目录及状态数据。
 rollback() {
@@ -107,4 +178,4 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
     fi
     sleep 1
 done
-fail "访问服务启动失败，请检查 80 端口和执行权限"
+fail "访问服务启动失败，请检查 $port 端口和执行权限"

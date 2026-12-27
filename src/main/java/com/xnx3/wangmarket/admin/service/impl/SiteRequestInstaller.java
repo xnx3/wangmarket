@@ -85,7 +85,7 @@ public final class SiteRequestInstaller {
 			sftp.chmod(0700, dir);
 			sftp.put(new ByteArrayInputStream(binary), target);
 			sftp.put(new ByteArrayInputStream(resource("site-request.service")), target + ".service");
-			String status = SeparatedSitePublisher.run(session, "/bin/sh -s -- install " + target,
+			String status = SeparatedSitePublisher.run(session, "/bin/sh -s -- install " + target + " separated",
 					"安装公网访问服务", script);
 			if (!"installed".equals(status) && !"existing".equals(status)) {
 				throw new IOException("未收到访问服务启动成功的确认，请重新测试连接");
