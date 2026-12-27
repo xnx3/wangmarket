@@ -47,11 +47,12 @@ public final class SiteRequestUpgrade {
         String root = "cd /mnt/wangmarket && ";
         String temp = ".site-request-" + UUID.randomUUID();
         // 临时文件与正式程序在同一文件系统。启动中的进程始终使用完整的原文件。
+        // 安装脚本为低端口设置文件能力。备份和恢复时用 cp -a 同时保留扩展属性。
         String quotedUrl = "'" + url.replace("'", "'\\''") + "'";
         try {
             command.run("下载新程序", root + "wget -nv --timeout=30 --tries=2 -O " + temp + " -- " + quotedUrl
-                    + " && chmod 0755 " + temp);
-            command.run("备份当前程序", root + "cp -p site-request " + temp + ".bak && mv -f "
+                    + " && chmod 0755 " + temp + " && setcap cap_net_bind_service=+ep " + temp);
+            command.run("备份当前程序", root + "cp -a site-request " + temp + ".bak && mv -f "
                     + temp + ".bak site-request.bak");
             command.run("替换程序", root + "mv -f " + temp + " site-request");
         } catch (Exception failed) {
@@ -68,7 +69,7 @@ public final class SiteRequestUpgrade {
             command.run("启动并检查新程序", restart);
         } catch (Exception failed) {
             try {
-                command.run("恢复原程序", root + "cp -p site-request.bak " + temp + " && mv -f " + temp + " site-request");
+                command.run("恢复原程序", root + "cp -a site-request.bak " + temp + " && mv -f " + temp + " site-request");
                 command.run("启动并检查原程序", restart);
             } catch (Exception rollback) {
                 throw new IOException(failed.getMessage() + "，恢复失败：" + rollback.getMessage(), failed);

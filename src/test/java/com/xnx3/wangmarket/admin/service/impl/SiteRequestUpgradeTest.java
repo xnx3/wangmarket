@@ -48,6 +48,7 @@ public class SiteRequestUpgradeTest {
         SiteRequestUpgrade.upgrade(URL, (step, command) -> {
             if (steps.isEmpty()) {
                 assertTrue(command.contains("'" + URL + "'"));
+                assertTrue(command.contains("setcap cap_net_bind_service=+ep"));
             }
             steps.add(step);
         });
