@@ -14,6 +14,7 @@ import com.xnx3.wangmarket.admin.G;
  * @author 管雷鸣
  */
 @Entity
+@javax.persistence.EntityListeners(com.xnx3.wangmarket.admin.service.impl.SiteRemovalListener.class)
 @Table(name = "site")
 public class Site implements java.io.Serializable {
 	
