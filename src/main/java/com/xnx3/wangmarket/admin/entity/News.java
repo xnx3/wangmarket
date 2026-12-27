@@ -276,6 +276,11 @@ public class News implements java.io.Serializable {
 	 */
 	@Transient
 	public String getHtmlPageName() {
+		return htmlPageName(id, htmlName);
+	}
+
+	/** 批量清理仅查询编号和名称，复用生成页面时的空名称回退规则。 */
+	public static String htmlPageName(Integer id, String htmlName) {
 		if(htmlName != null && htmlName.trim().length() > 0) {
 			return htmlName.trim();
 		}

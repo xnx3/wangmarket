@@ -18,6 +18,9 @@ public interface SiteColumnService {
 	 */
 	public List<SiteColumn> findBySiteid(int siteid);
 
+	/** 一次事务删除栏目及关联内容。仅列表返回文章编号与无后缀页面名，供提交后使用。 */
+	Map<Integer, String> deleteColumn(SiteColumn column);
+
 	public boolean hasChildren(SiteColumn parent);
 
 	public void saveRenamedColumn(SiteColumn column, String oldCode);

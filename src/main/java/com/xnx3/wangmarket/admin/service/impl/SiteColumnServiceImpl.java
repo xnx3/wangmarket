@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import javax.annotation.Resource;
+import javax.persistence.EntityManager;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,32 @@ public class SiteColumnServiceImpl implements SiteColumnService {
 	private static final String CHILDREN = " WHERE c.siteid = :siteid AND c.id <> :id "
 				+ "AND ((c.parentid = :id AND (c.parentCodeName IS NULL OR c.parentCodeName = '')) "
 				+ "OR (:code <> '' AND c.parentCodeName = :code))";
+
+	@Override
+	@Transactional
+	public Map<Integer, String> deleteColumn(SiteColumn column) {
+		EntityManager em = sqlDAO.getEntityManager();
+		Map<Integer, String> pages = new HashMap<>();
+		boolean list = SiteColumn.isInformationList(column.getType());
+		if (list || SiteColumn.isStandalonePage(column.getType())) {
+			// 沿用同一站点和栏目范围，包含隐藏文章。只取文件定位字段，避免万篇正文进入内存。
+			String scope = " FROM News n WHERE n.siteid = :site AND n.cid = :columnId";
+			if (list) {
+				List<Object[]> rows = em.createQuery("SELECT n.id, n.htmlName" + scope, Object[].class)
+						.setParameter("site", column.getSiteid()).setParameter("columnId", column.getId()).getResultList();
+				for (Object[] row : rows) {
+					pages.put((Integer) row[0], News.htmlPageName((Integer) row[0], (String) row[1]));
+				}
+			}
+			// 正文只按文章编号关联，先按子查询清正文，再删主记录。任一步失败均由事务回滚。
+			em.createQuery("DELETE FROM NewsData d WHERE d.id IN (SELECT n.id" + scope + ")")
+					.setParameter("site", column.getSiteid()).setParameter("columnId", column.getId()).executeUpdate();
+			em.createQuery("DELETE" + scope)
+					.setParameter("site", column.getSiteid()).setParameter("columnId", column.getId()).executeUpdate();
+		}
+		sqlDAO.delete(column);
+		return pages;
+	}
 
 	@Override
 	public boolean hasChildren(SiteColumn parent) {
