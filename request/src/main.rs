@@ -28,23 +28,15 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Binding {
-    site: Site,
-    previous: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Unbinding {
+struct SiteId {
     id: u32,
-    domain: String,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
-    Bind { binding: Binding },
-    Unbind { binding: Unbinding },
+    System { system: sites::System },
+    Delete { site: SiteId },
     Sync { site: Site },
     Import { sites: Vec<Site> },
     Traffic { date: Option<String> },
@@ -68,7 +60,7 @@ fn main() {
             send_command(Command::Traffic { date: args.first().cloned() })
         }
         _ => Err(io::Error::other(
-            "用法：site-request serve | site bind | site unbind | site sync | site import | traffic list [YYYY-MM-DD]",
+            "用法：site-request serve | site system | site delete | site sync | site import | traffic list [YYYY-MM-DD]",
         )),
     };
     if let Err(error) = result {
@@ -88,11 +80,11 @@ fn socket_path() -> PathBuf {
 fn manage(operation: &str) -> io::Result<()> {
     let input = read_control(std::io::stdin().lock())?;
     let command = match operation {
-        "bind" => Command::Bind {
-            binding: serde_json::from_slice(&input)?,
+        "system" => Command::System {
+            system: serde_json::from_slice(&input)?,
         },
-        "unbind" => Command::Unbind {
-            binding: serde_json::from_slice(&input)?,
+        "delete" => Command::Delete {
+            site: serde_json::from_slice(&input)?,
         },
         "sync" => Command::Sync {
             site: serde_json::from_slice(&input)?,
@@ -144,7 +136,7 @@ fn limit_control(bytes: &[u8]) -> io::Result<()> {
 }
 
 async fn serve() -> io::Result<()> {
-    let root_path = fs::canonicalize(setting("WANGMARKET_SEO_WEB_ROOT", "/mnt/web"))?;
+    let root_path = fs::canonicalize(setting("WANGMARKET_SEO_WEB_ROOT", "/mnt/wangmarket/site"))?;
     let state_path = setting("WANGMARKET_SEO_STATE", "/mnt/wangmarket/data/sites.json");
     let logs = fs::canonicalize(setting("WANGMARKET_SEO_LOGS", "/mnt/wangmarket/logs"))?;
     if logs.starts_with(&root_path) {
@@ -163,7 +155,7 @@ async fn serve() -> io::Result<()> {
         }
     }
     let (control, _instance_lock) = bind_control(&socket_path)?;
-    let sites = Arc::new(Sites::load(state_path, root_path.clone())?);
+    let sites = Arc::new(Sites::load(state_path)?);
     let web = Arc::new(web::Web {
         root: File::open(root_path)?,
         sites: Arc::clone(&sites),
@@ -271,8 +263,8 @@ async fn handle_control(
     let command = serde_json::from_slice(&bytes)?;
     tokio::task::spawn_blocking(move || {
         match command {
-            Command::Bind { binding } => sites.bind(binding.site, binding.previous.as_deref())?,
-            Command::Unbind { binding } => sites.unbind(binding.id, &binding.domain)?,
+            Command::System { system } => sites.system(system)?,
+            Command::Delete { site } => sites.delete(site.id)?,
             Command::Sync { site } => sites.apply(vec![site])?,
             Command::Import { sites: records } => sites.apply(records)?,
             Command::Traffic { date } => {

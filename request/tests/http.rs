@@ -41,7 +41,7 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     let root = temp.path().join("web");
     let logs = temp.path().join("logs");
     fs::create_dir(&logs)?;
-    let directory = root.join("example.com");
+    let directory = root.join("42");
     fs::create_dir_all(directory.join("fileupload"))?;
     fs::write(directory.join("index.html"), "site home")?;
     fs::write(directory.join("fileupload/photo.png"), b"photo")?;
@@ -116,7 +116,7 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         Ok(serde_json::from_slice(&output.stdout)?)
     };
     let service = start()?;
-    let mut record = json!({ "id": 42, "domain": "example.com", "aliases": ["www.example.com"], "frozen": false, "expires_at": 0 });
+    let mut record = json!({ "id": 42, "domains": ["example.com", "www.example.com"], "frozen": false, "expires_at": 0 });
     update("import", json!([record]))?;
     for host in ["127.0.0.1", "example.com"] {
         let health = request(host, "/health", "")?;
@@ -241,8 +241,8 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         assert!(response.starts_with("HTTP/1.1 403"));
         assert!(response.ends_with("网站已冻结"));
     }
-    record["domain"] = json!("new.example.com");
-    update("bind", json!({"site": record, "previous": "example.com"}))?;
+    record["domains"] = json!(["new.example.com", "www.example.com"]);
+    update("sync", record.clone())?;
     assert!(request("example.com", "/", "")?.ends_with("网站不存在"));
     assert!(request("www.example.com", "/", "")?.ends_with("网站已冻结"));
     service.stop()?;
@@ -291,7 +291,8 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     update("sync", record.clone())?;
     assert!(request("www.example.com", "/fileupload/photo.png", "")?.ends_with("photo"));
     // 解绑撤下全部域名。重启后仍不可访问，换一个主域名重新绑定即可取回原文件。
-    update("unbind", json!({"id": 42, "domain": "new.example.com"}))?;
+    record["domains"] = json!([]);
+    update("sync", record.clone())?;
     for host in ["new.example.com", "www.example.com"] {
         assert!(request(host, "/", "")?.ends_with("网站不存在"));
     }
@@ -300,13 +301,13 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     let _unbound = start()?;
     assert!(request("new.example.com", "/", "")?.ends_with("网站不存在"));
     assert!(request("www.example.com", "/", "")?.ends_with("网站不存在"));
-    record["domain"] = json!("rebound.example.com");
-    update("bind", json!({"site": record, "previous": null}))?;
+    record["domains"] = json!(["rebound.example.com", "www.example.com"]);
+    update("sync", record.clone())?;
     assert!(request("rebound.example.com", "/", "")?.ends_with("site home"));
     assert!(request("www.example.com", "/fileupload/photo.png", "")?.ends_with("photo"));
-    assert!(!root.join("42").exists());
+    assert!(root.join("42").is_dir());
 
-    record["aliases"] = json!([]);
+    record["domains"] = json!([]);
     update("sync", record)?;
     assert!(request("www.example.com", "/", "")?.ends_with("网站不存在"));
     Ok(())

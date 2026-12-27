@@ -137,7 +137,7 @@ impl Web {
             Err(_) => return message(StatusCode::SERVICE_UNAVAILABLE, "网站暂不可用", head),
         };
         let opened = tokio::task::spawn_blocking(move || {
-            open_asset(&root, &site.domain, &path, trailing_slash)
+            open_asset(&root, &site.id.to_string(), &path, trailing_slash)
         })
         .await;
         match opened {
@@ -190,12 +190,12 @@ enum Asset {
     Redirect,
 }
 
-fn open_asset(root: &File, domain: &str, path: &str, trailing_slash: bool) -> io::Result<Asset> {
+fn open_asset(root: &File, directory: &str, path: &str, trailing_slash: bool) -> io::Result<Asset> {
     // CentOS 7 支持 openat。逐级使用已打开的目录和 NOFOLLOW，路径校验与打开由内核同时完成。
     let flags =
         OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::RDONLY | OFlags::NOFOLLOW;
     let directory_flags = flags | OFlags::DIRECTORY;
-    let mut file = File::from(openat(root, domain, directory_flags, Mode::empty())?);
+    let mut file = File::from(openat(root, directory, directory_flags, Mode::empty())?);
     let mut parts = path.split('/').filter(|part| !part.is_empty()).peekable();
     while let Some(part) = parts.next() {
         let flags = if parts.peek().is_some() {
