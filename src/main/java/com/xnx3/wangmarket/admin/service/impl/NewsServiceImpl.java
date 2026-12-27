@@ -239,45 +239,43 @@ public class NewsServiceImpl implements NewsService {
 			return vo;
 		}
 
-		// 栏目代码在部分 URL 规则下会直接生成栏目 HTML 页面，必须与文章页面名称隔离。
-		List<SiteColumn> siteColumnList = sqlDAO.findBySqlQuery(
-				"SELECT * FROM site_column WHERE siteid = " + site.getId(), SiteColumn.class);
-		for(SiteColumn siteColumn : siteColumnList) {
-			String codeName = siteColumn.getCodeName();
-			if(codeName != null && codeName.trim().length() > 0
-					&& htmlName.equalsIgnoreCase(codeName.trim())) {
-				vo.setBaseVO(com.xnx3.j2ee.vo.BaseVO.FAILURE, "HTML 页面名称 " + htmlName + " 与栏目“"
-						+ siteColumn.getName() + "”的栏目代码“" + codeName.trim() + "”重名，请更换其他名称");
-				return vo;
-			}
+		// 两次参数化查询均只读取第一条冲突记录，命中栏目时无需继续查文章。
+		List<SiteColumn> columns = sqlDAO.getEntityManager().createQuery(
+				"FROM SiteColumn c WHERE c.siteid = :site AND lower(trim(c.codeName)) = :name", SiteColumn.class)
+				.setParameter("site", site.getId()).setParameter("name", htmlName.toLowerCase(java.util.Locale.ROOT))
+				.setMaxResults(1).getResultList();
+		if (!columns.isEmpty()) {
+			SiteColumn column = columns.get(0);
+			vo.setBaseVO(BaseVO.FAILURE, "HTML 页面名称 " + htmlName + " 与栏目“" + column.getName()
+					+ "”的栏目代码“" + column.getCodeName().trim() + "”重名，请更换其他名称");
+			return vo;
 		}
-
-		// 统一比较当前网站全部文章的实际页面名称，排除正在修改的文章自身。
-		List<News> newsList = sqlDAO.findBySqlQuery(
-				"SELECT * FROM news WHERE siteid = " + site.getId(), News.class);
-		for(News otherNews : newsList) {
-			if(news.getId() != null && news.getId().equals(otherNews.getId())) {
-				continue;
-			}
-
-			String otherHtmlName = otherNews.getHtmlName();
-			if(otherHtmlName != null && otherHtmlName.trim().length() > 0
-					&& htmlName.equalsIgnoreCase(otherHtmlName.trim())) {
-				vo.setBaseVO(com.xnx3.j2ee.vo.BaseVO.FAILURE, "HTML 页面名称 " + htmlName + " 已被文章“"
-						+ otherNews.getTitle() + "”（ID：" + otherNews.getId() + "）使用，请更换其他名称");
-				return vo;
-			}
-
-			// 未自定义名称的普通文章会使用自己的 ID 命名，也必须避免被新名称覆盖。
-			if((otherNews.getHtmlName() == null || otherNews.getHtmlName().trim().length() == 0)
-					&& (otherNews.getType() == null || otherNews.getType() - News.TYPE_PAGE != 0)
-					&& otherNews.getId() != null && htmlName.equalsIgnoreCase(otherNews.getId().toString())) {
-				vo.setBaseVO(com.xnx3.j2ee.vo.BaseVO.FAILURE, "HTML 页面名称 " + htmlName + " 将与文章“"
-						+ otherNews.getTitle() + "”（ID：" + otherNews.getId() + "）默认生成的页面重名，请更换其他名称");
-				return vo;
-			}
+		News other = pageConflict(site.getId(), htmlName, news.getId(), false);
+		if (other != null) {
+			vo.setBaseVO(BaseVO.FAILURE, "HTML 页面名称 " + htmlName + " 已被文章“" + other.getTitle()
+					+ "”（ID：" + other.getId() + "）使用，请更换其他名称");
 		}
 		return vo;
+	}
+
+	/** 栏目检查只考虑普通文章。文章编辑还要保留对独立页面自定义名称的已有校验。 */
+	@Override
+	public News pageConflict(int siteId, String name, Integer exclude, boolean column) {
+		String ordinary = "(n.type is null or n.type not in (3, 8))";
+		String query = "FROM News n WHERE n.siteid = :site AND n.id <> :exclude AND "
+				+ (column ? ordinary + " AND " : "")
+				+ "(lower(trim(n.htmlName)) = :name OR (" + ordinary
+				+ " AND (n.htmlName is null OR trim(n.htmlName) = '') AND n.id = :number))";
+		// 仅十进制编号原文可作为默认文件名，带前导零的代码不会占用另一个文件名。
+		int number = 0;
+		if (name.matches("[1-9][0-9]{0,9}") && Long.parseLong(name) <= Integer.MAX_VALUE) {
+			number = Integer.parseInt(name);
+		}
+		List<News> rows = sqlDAO.getEntityManager().createQuery(query, News.class)
+				.setParameter("site", siteId).setParameter("exclude", exclude == null ? 0 : exclude)
+				.setParameter("name", name.trim().toLowerCase(java.util.Locale.ROOT)).setParameter("number", number)
+				.setMaxResults(1).getResultList();
+		return rows.isEmpty() ? null : rows.get(0);
 	}
 
 	public NewsInit news(HttpServletRequest request, int id, int cid, Model model) {

@@ -100,4 +100,7 @@ public interface NewsService {
 	 * @param siteid 要更新的站点的id，对应 site.id
 	 */
 	public BaseVO updateSiteNewsSize(int siteid);
+
+	/** 返回本站首条占用此页面名称的文章，exclude 用于编辑时排除自身。 */
+	News pageConflict(int siteId, String name, Integer exclude, boolean column);
 }

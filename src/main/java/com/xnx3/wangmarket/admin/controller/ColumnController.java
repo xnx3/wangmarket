@@ -588,6 +588,12 @@ public class ColumnController extends BaseController {
 			sc.setRank(0);
 		}
 		
+		String requestedCode = siteColumn.getCodeName();
+		if (Func.isCMS(site) && requestedCode != null && !requestedCode.isEmpty()
+				&& (addColumn || !requestedCode.equals(oldCodeName))
+				&& newsService.pageConflict(site.getId(), requestedCode, null, true) != null) {
+			return error("栏目代码 " + requestedCode + " 与本站文章页面 " + requestedCode + ".html 重名，请更换栏目代码。");
+		}
 		sc.setName(name);
 		sc.setUrl(filter(siteColumn.getUrl()));	//没用了的，废弃的
 		sc.setUsed(siteColumn.getUsed() == null? 1:siteColumn.getUsed());
