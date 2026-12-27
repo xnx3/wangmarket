@@ -93,7 +93,7 @@
 		<div class="info">
 			<h2>后台登陆网址</h2>
 			<span class="ignore">
-				<script>document.write('<a href="'+window.location.origin+'/login.do" target="_black">'+window.location.origin+'/login.do</a>');</script>
+				<a href="<c:out value='${loginUrl}'/>" target="_blank"><c:out value="${loginUrl}"/></a>
 			</span>
 			<br/>
 			三种后台，网站管理后台、代理后台、总管理后台，登陆的地址都是这一个。只是不同账号拥有不同权限，登陆成功后根据账号所拥有的权限，自动跳转到相应的后台。
@@ -123,7 +123,7 @@
 		</div>
 		
 		<div style="padding-top:100px;; padding-bottom:200px; text-align:center;">
-			<a href="/login.do" target="_black"  class="layui-btn layui-btn-primary" style="line-height: 0px;padding: 24px;font-size: 17px; border-radius: 5px;">登陆后台体验一下吧</a>
+			<a href="<c:out value='${loginUrl}'/>" target="_black"  class="layui-btn layui-btn-primary" style="line-height: 0px;padding: 24px;font-size: 17px; border-radius: 5px;">登陆后台体验一下吧</a>
 		</div>
 		
 		<div style="width: 100%;text-align: center;">

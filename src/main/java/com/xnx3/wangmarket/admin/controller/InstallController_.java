@@ -27,6 +27,7 @@ import com.xnx3.j2ee.service.SqlService;
 import com.xnx3.j2ee.service.SystemService;
 import com.xnx3.j2ee.vo.BaseVO;
 import com.xnx3.wangmarket.admin.service.impl.SiteRequestInstaller;
+import com.xnx3.wangmarket.admin.service.impl.SeoDomainBinding;
 import com.xnx3.wangmarket.system.PublishConfig;
 import com.xnx3.wangmarket.system.PublishUtil;
 
@@ -57,6 +58,8 @@ public class InstallController_ extends BaseController {
 	private SqlService sqlService;
 	@Resource
 	private SystemService systemService;
+	@Resource
+	private SeoDomainBinding binding;
 	
 	/**
 	 * 安装首页
@@ -245,6 +248,7 @@ public class InstallController_ extends BaseController {
 	@RequestMapping("/installSuccess${url.suffix}")
 	public String installSuccess(HttpServletRequest request, Model model){
 		ActionLogUtil.insert(request, "进入install安装-安装成功页面");
+		model.addAttribute("loginUrl", SystemUtil.get("MASTER_SITE_URL") + "login.do");
 		return "/install/installSuccess";
 	}
 	
@@ -293,6 +297,14 @@ public class InstallController_ extends BaseController {
 	}
 	
 
+	/** 直接管理使用当前安装入口，公网管理和附件使用网站服务器监听的端口。 */
+	static String adminUrl(boolean direct, String requestUrl, String domain, int port) {
+		if (direct) {
+			return java.net.URI.create(requestUrl).resolve("/").toString();
+		}
+		return "http://admin." + domain + (port == 80 ? "" : ":" + port) + "/";
+	}
+
 	/**
 	 * 域名更改保存 v4.11增加
 	 */
@@ -310,8 +322,23 @@ public class InstallController_ extends BaseController {
 		}
 		
 		//将其存入system数据表
-		String adminDomain = "http://admin."+autoAssignDomain+"/";
-		String cdnDomain = "//cdn."+autoAssignDomain+"/";
+		boolean separated = PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO;
+		Object direct = request.getSession().getAttribute("directAdmin");
+		if (separated && direct == null) {
+			return error("请先选择管理后台访问方式");
+		}
+		int websitePort;
+		try {
+			websitePort = SiteRequestInstaller.websitePort();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return error("读取网站访问端口已中断");
+		} catch (IOException | JSchException e) {
+			return error(e.getMessage());
+		}
+		String adminDomain = adminUrl(separated && Boolean.TRUE.equals(direct),
+				request.getRequestURL().toString(), autoAssignDomain, websitePort);
+		String cdnDomain = "//cdn." + autoAssignDomain + (websitePort == 80 ? "" : ":" + websitePort) + "/";
 		
 		int updateRow = sqlService.updateByHql(com.xnx3.j2ee.entity.System.class, "value", adminDomain, "name", "MASTER_SITE_URL");
 //		sqlService.executeSql("update system set value = '"+adminDomain+"' WHERE name = 'MASTER_SITE_URL'");
@@ -321,7 +348,7 @@ public class InstallController_ extends BaseController {
 		
 		if(SystemUtil.get("ATTACHMENT_FILE_MODE").equalsIgnoreCase(AttachmentUtil.MODE_LOCAL_FILE)) {
 			//本地存储，才会配置默认的附件域名
-			updateRow = sqlService.updateByHql(com.xnx3.j2ee.entity.System.class, "value", "//cdn."+autoAssignDomain+"/", "name", "ATTACHMENT_FILE_URL");
+			updateRow = sqlService.updateByHql(com.xnx3.j2ee.entity.System.class, "value", cdnDomain, "name", "ATTACHMENT_FILE_URL");
 //			sqlService.executeSql("update system set value = '//cdn."+autoAssignDomain+"/' WHERE name = 'ATTACHMENT_FILE_URL'");
 			
 			//更新附件域名的内存缓存
@@ -329,6 +356,16 @@ public class InstallController_ extends BaseController {
 			FileUploadUtil.fileupload.setDomain(cdnDomain);
 		}
 		
+		// 先刷新实际存储及入口，失败时保留安装向导供用户修正并重试。
+		systemService.refreshSystemCache();
+		BaseVO synced = binding.syncSystem();
+		if (synced.getResult() == BaseVO.SUCCESS) {
+			synced = binding.syncAll();
+		}
+		if (synced.getResult() != BaseVO.SUCCESS) {
+			return error(synced.getInfo());
+		}
+
 		//到这一步就结束了，在此禁用install安装
 		updateRow = sqlService.updateByHql(com.xnx3.j2ee.entity.System.class, "value", "false", "name", "IW_AUTO_INSTALL_USE");
 		//sqlService.executeSql("update system set value = 'false' WHERE name = 'IW_AUTO_INSTALL_USE'");
@@ -336,7 +373,6 @@ public class InstallController_ extends BaseController {
 		Global.system.put("IW_AUTO_INSTALL_USE", "false");
 		Global.system.put("AUTO_ASSIGN_DOMAIN", autoAssignDomain);
 		Global.system.put("MASTER_SITE_URL", adminDomain);
-		Global.system.put("ATTACHMENT_FILE_URL", cdnDomain);
 		
 		//更新缓存
 		systemService.refreshSystemCache();
@@ -387,6 +423,7 @@ public class InstallController_ extends BaseController {
 		
 		//更新缓存
 		systemService.refreshSystemCache();
+		binding.syncSystem();
 		ActionLogUtil.insertUpdateDatabase(request, "进入install安装-设置域名为测试使用的，只为快速测试体验而设置的域名");
 		return redirect("install/installSuccess.do");
 	}
