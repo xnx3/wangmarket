@@ -1,5 +1,8 @@
 package com.xnx3.wangmarket.domain;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,19 +85,26 @@ public class InitLoadDomainByDB implements com.xnx3.j2ee.pluginManage.interfaces
 		} catch (java.io.IOException | com.jcraft.jsch.JSchException e) {
 			ConsoleUtil.error("读取公网端口失败：" + e.getMessage());
 		}
-		// 系统入口和站点表分别提交。同步失败保留 Rust 已生效的快照，后台仍能登录处理配置问题。
-		SeoDomainBinding binding = SpringUtil.getBean(SeoDomainBinding.class);
 		try {
-			BaseVO system = binding.syncSystem();
-			if (system.getResult() != BaseVO.SUCCESS) {
-				ConsoleUtil.error(system.getInfo());
-			}
-			BaseVO sites = binding.syncAll();
-			if (sites.getResult() != BaseVO.SUCCESS) {
-				ConsoleUtil.error(sites.getInfo());
-			}
-		} catch (RuntimeException e) {
+			syncOnStartup(SpringUtil.getBean(SeoDomainBinding.class), System.getenv("WANGMARKET_UPGRADE_SYNC_MARKER"));
+		} catch (IOException | RuntimeException e) {
 			ConsoleUtil.error("启动时同步网站访问配置失败：" + e.getMessage());
+		}
+	}
+
+	/** 仅首次升级启动 Tomcat 时，脚本会传入本次备份目录下的专用标记路径。 */
+	static void syncOnStartup(SeoDomainBinding binding, String marker) throws IOException {
+		BaseVO system = binding.syncSystem();
+		if (system.getResult() != BaseVO.SUCCESS) {
+			ConsoleUtil.error(system.getInfo());
+		}
+		BaseVO sites = binding.syncAll();
+		if (sites.getResult() != BaseVO.SUCCESS) {
+			ConsoleUtil.error(sites.getInfo());
+		}
+		// 系统入口单独写入也会生成 sites.json。必须等待所有批次完成，空站点表同样有效。
+		if (marker != null && !marker.isEmpty() && system.getResult() == BaseVO.SUCCESS && sites.getResult() == BaseVO.SUCCESS) {
+			Files.createFile(Paths.get(marker));
 		}
 	}
 	
