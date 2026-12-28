@@ -118,7 +118,7 @@ final class RemoteImageCapture implements Closeable {
                         uploaded = uploader.upload(path, input, false);
                     }
                     if (uploaded == null || uploaded.getResult() != UploadFileVO.SUCCESS) {
-                        throw new IOException("图片保存失败");
+                        return result.put("state", uploaded == null ? "图片保存失败" : uploaded.getInfo());
                     }
                     // 抓图由附件组件保存，直接使用它的实际目录和保存路径，避免从访问地址反推文件位置。
                     String url = uploaded.getUrl();

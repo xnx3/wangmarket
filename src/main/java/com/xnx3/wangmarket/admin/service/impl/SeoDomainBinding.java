@@ -167,6 +167,9 @@ public class SeoDomainBinding {
 		}
 		String url = storageAddress(mode);
 		boolean keepCopy = !local && url != null && PublishUtil.keepLocalCopy();
+		if (keepCopy) {
+			AttachmentFileUpload.install();
+		}
 		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), url, local, keepCopy);
 		return send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute);
 	}

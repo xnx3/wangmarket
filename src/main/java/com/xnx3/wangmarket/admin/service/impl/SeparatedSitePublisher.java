@@ -515,7 +515,7 @@ public final class SeparatedSitePublisher {
 		void put(Path source, String siteRoot, String relativePath) throws IOException, JSchException, SftpException;
 	}
 
-	private static void uploadAttachment(Path source, String siteRoot, String relativePath)
+	static void uploadAttachment(Path source, String siteRoot, String relativePath)
 			throws IOException, JSchException, SftpException {
 		withPublishedSftp(channel -> {
 			// 站点根目录由公网机配置提供。首次上传只创建其下的附件子目录。
