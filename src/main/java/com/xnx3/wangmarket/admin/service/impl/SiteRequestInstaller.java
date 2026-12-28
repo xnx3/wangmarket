@@ -24,7 +24,8 @@ import com.xnx3.wangmarket.system.PublishUtil;
 /** 首次安装时检查公网机并部署访问服务。连接测试、下载失败都不会改变当前发布配置。 */
 public final class SiteRequestInstaller {
 	private static final Logger LOGGER = Logger.getLogger(SiteRequestInstaller.class.getName());
-	private static final String DOWNLOAD = "https://down.zvo.cn/wangmarket/site-request";
+	// 新装与 7.4.0 升级共用 8.0 的访问程序，旧版安装向导仍可使用原来的下载地址。
+	static final String DOWNLOAD = "https://down.zvo.cn/wangmarket/version/v8.0/site-request";
 
 	private static final String CONFIG = "/mnt/wangmarket/config.properties";
 
