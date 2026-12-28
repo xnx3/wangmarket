@@ -26,11 +26,18 @@
 hostname
 id -u
 uname -sm
+grep -E '^(NAME|VERSION_ID)=' /etc/os-release
 date '+%F %T %Z'
 test -d /run/systemd/system && echo 'systemd 已运行'
-for tool in bash tar python3 wget unzip curl systemctl runuser install useradd; do
+for tool in bash tar wget unzip curl systemctl runuser install useradd; do
     command -v "$tool" || echo "缺少 $tool"
 done
+if command -v python3 >/dev/null; then
+    python3 --version
+else
+    echo '7.4.0 首次升级时由第 3 节脚本自动安装 Python 3'
+    command -v dnf || command -v yum || command -v apt-get || echo '缺少支持的包管理器，见 2.1'
+fi
 web=/mnt/tomcat8/webapps/ROOT
 lib="$web/WEB-INF/lib"
 props="$web/WEB-INF/classes/application.properties"
@@ -51,15 +58,23 @@ df -i /mnt "$web"
 - 脚本从 `fileupload.storage.local.path` 取得旧文件根目录，缺省为 `/mnt/tomcat8/webapps/ROOT`。对实际存在的 `site/`、`websiteTemplate/` 用 `du -sh` 估算大小。用 `df -h` 和 `df -i` 检查实际目标分区，已有独立挂载时查对应挂载点。要能同时容纳压缩归档、迁移副本、程序包及运行日志，图片和视频压缩后可能仍接近原大小。
 - 检查旧站文件是否按 `site/<数字站点ID>/` 存放。脚本只复制这些编号目录和 `websiteTemplate/` 中缺失的普通文件，跳过符号链接，已有目标文件优先。若旧站依赖其他目录、链接或自定义挂载，先核实其实际内容和迁移安排。遇到无法确认的迁移选择，列出具体差异给用户决定。
 
+### 2.1 老服务器缺少 Python 3 时怎样继续
+
+**若上次使用旧脚本，在最初的工具检查处仅报 `缺少 python3` 就退出**，该次执行尚未迁移文件、修改端口或停止 Tomcat。核对当前仍为 7.4.0 且其他前置条件满足后，直接执行下方第 3 节，重新下载新版脚本。服务器上缓存的旧脚本仍会报同样的错误。
+
+新版脚本确认是 7.4.0 同机首次升级后，优先复用现有 `python3`。缺少时按顺序选择可用的 `dnf`、`yum` 或 `apt-get`，从现有系统软件源安装 `python3`。随后验证解释器和解析 Tomcat 配置、选择端口、迁移站点文件所需的标准库。预检时只缺少 `python3` 且有可用的包管理器，可以继续第 3 节。
+
+若缺少包管理器、CentOS 7 软件源失效、找不到安装包或解释器验证失败，脚本会在创建迁移目录和停止 Tomcat 前退出。检查升级日志中第一条具体错误，记录系统版本并核对原网站仍能访问。保留当前软件源和系统自带的 `/usr/bin/python`，将具体问题和处理选项交给用户确认。修复依赖后重新执行第 3 节。
+
 ## 3. 下载并执行一次升级
 
-使用部署仓库已核对的固定提交 `f85c22ea5d0a8712b47f795205196b95854429c9`。整段在 Bash 中运行。脚本自行停止和启动 Tomcat，下载失败或语法检查失败会在执行前退出。日志追加到 `/root/wangmarket-upgrade-8.0.log`，记录本次开始时间以区分历史执行。
+使用部署仓库已核对的固定提交 `c24a9e414843826efcaca144bb76213c07cf925d`。整段在 Bash 中运行。脚本自行停止和启动 Tomcat，下载失败或语法检查失败会在执行前退出。日志追加到 `/root/wangmarket-upgrade-8.0.log`，记录本次开始时间以区分历史执行。
 
 ```bash
 (
     set -e
     cd /root
-    url='https://gitee.com/leimingyun/wangmarket_deploy/raw/f85c22ea5d0a8712b47f795205196b95854429c9/upgrade/v7.4.0-v8.0.0.sh'
+    url='https://gitee.com/leimingyun/wangmarket_deploy/raw/c24a9e414843826efcaca144bb76213c07cf925d/upgrade/v7.4.0-v8.0.0.sh'
     script=$(mktemp /root/v7.4.0-v8.0.0.sh.XXXXXXXX)
     log=/root/wangmarket-upgrade-8.0.log
     wget -nv -O "$script" "$url"
