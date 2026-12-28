@@ -30,4 +30,12 @@ for dir in 219/old 219/old/deep 123/nested; do
 done
 getfacl -cp "$root/site/219/old/index.html" "$work/outside" > "$work/after"
 cmp "$work/before" "$work/after"
-echo "旧站目录、新建目录继承和站外权限隔离测试通过"
+# 模板发布时 Java 以严格权限创建子目录和新文件，访问服务只需读取。
+(
+    umask 077
+    mkdir -p "$root/websiteTemplate/demo/css"
+    echo "body{}" > "$root/websiteTemplate/demo/css/style.css"
+)
+runuser -u "$account" -- test -r "$root/websiteTemplate/demo/css/style.css"
+runuser -u "$account" -- test ! -w "$root/websiteTemplate/demo/css/style.css"
+echo "旧站目录、模板资源读取、目录继承和站外权限隔离测试通过"

@@ -98,6 +98,10 @@ for path in /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/
         # 只处理真实目录，按批调用 setfacl，跳过普通文件和指向站外的符号链接。
         find -P "$path" -type d -exec setfacl -P -m "u:$account:rwx,d:u:$account:rwx" -- {} + ||
             fail "无法为 $path 设置站点目录权限，请检查文件系统是否支持 ACL"
+    elif [ "$path" = /mnt/wangmarket/websiteTemplate ]; then
+        # 模板由 Java 或 SSH 发布。即使发布进程使用 umask 077，访问服务也要能读取新资源。
+        find -P "$path" -type d -exec setfacl -P -m "u:$account:rx,d:u:$account:rx" -- {} + ||
+            fail "无法为 $path 设置模板目录读取权限，请检查文件系统是否支持 ACL"
     fi
     for access in -r -w -x; do
         runuser -u "$account" -- test "$access" "$path" || fail "访问服务账号缺少 $path 的 $access 权限"
