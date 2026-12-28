@@ -2,6 +2,10 @@ package com.xnx3.wangmarket.system;
 
 import org.springframework.stereotype.Component;
 
+import cn.zvo.fileupload.storage.local.LocalStorage;
+
+import com.xnx3.j2ee.util.ApplicationPropertiesUtil;
+import com.xnx3.j2ee.util.AttachmentUtil;
 import com.xnx3.j2ee.util.SpringUtil;
 import com.xnx3.wangmarket.admin.entity.Site;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
@@ -21,6 +25,15 @@ public final class PublishUtil {
 
 	// 启动时读取一次。安装向导成功保存后整体切换，发布和附件上传无需重复读磁盘。
 	private static volatile PublishConfig config = PublishConfig.load();
+
+	// 与部署配置一起由 Java 启动时读取。缺省、留空以及其他值都不开启副本。
+	private static final boolean KEEP_LOCAL_COPY = Boolean.parseBoolean(
+			ApplicationPropertiesUtil.getProperty("fileupload.keep-local-copy"));
+
+	/** 按实际存储组件判断，避免安装阶段的默认本地存储重复写入。模板插件共用此开关。 */
+	public static boolean keepLocalCopy() {
+		return KEEP_LOCAL_COPY && !(AttachmentUtil.getStorageMode() instanceof LocalStorage);
+	}
 
 	// 管理后台可能通过独立的内网端口访问，网站地址始终使用网站服务器配置的端口。
 	private static volatile int websitePort = 80;
@@ -72,7 +85,7 @@ public final class PublishUtil {
 	/** 站点附件落盘前按数据库中的实际发布方式和域名校验，兼容其他会话刚完成绑定的情况。 */
 	public static String getAttachmentUploadError(Site site) {
 		if (site == null || site.getId() == null || config.type != TYPE_SEO
-				|| !(com.xnx3.j2ee.util.AttachmentUtil.getStorageMode() instanceof cn.zvo.fileupload.storage.local.LocalStorage)) {
+				|| !(AttachmentUtil.getStorageMode() instanceof LocalStorage)) {
 			return null;
 		}
 		Site currentSite = SpringUtil.getSqlService().findById(Site.class, site.getId());

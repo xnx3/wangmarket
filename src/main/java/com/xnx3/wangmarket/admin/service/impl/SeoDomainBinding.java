@@ -115,7 +115,7 @@ public class SeoDomainBinding {
 		}
 	}
 
-	/** IP 由代理直接识别。仅独立的本地附件域名参与入站分流。 */
+	/** IP 由代理直接识别。仅独立的附件域名参与入站分流。 */
 	static String host(String address) {
 		if (address == null || address.trim().isEmpty()) {
 			return "";
@@ -128,13 +128,17 @@ public class SeoDomainBinding {
 		return host.toLowerCase(java.util.Locale.ROOT).replaceFirst("\\.$", "");
 	}
 
-	static JSONObject systemRecord(String master, String storage, boolean local) {
+	static JSONObject systemRecord(String master, String storage, boolean local, boolean keepCopy) {
 		JSONObject data = new JSONObject();
 		String admin = host(master);
 		if (!admin.isEmpty()) {
 			data.put("admin", admin);
 		}
-		if (local) {
+		if (local || keepCopy) {
+			// 副本模式只发送入站域名，旧页面的独立回源地址由网站访问服务器读取。
+			if (!local) {
+				data.put("keep_local_copy", true);
+			}
 			String attachments = host(storage);
 			if (!attachments.isEmpty() && !attachments.equals(admin)) {
 				data.put("attachments", attachments);
@@ -162,7 +166,8 @@ public class SeoDomainBinding {
 			((cn.zvo.fileupload.storage.local.LocalStorage) AttachmentUtil.getStorageMode()).setLocalFilePath("/mnt/wangmarket/");
 		}
 		String url = storageAddress(mode);
-		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), url, local);
+		boolean keepCopy = !local && url != null && PublishUtil.keepLocalCopy();
+		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), url, local, keepCopy);
 		return send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute);
 	}
 

@@ -105,7 +105,7 @@ public class SeoDomainBindingTest {
 	public void firstStartDoesNotPublishDefaultFileUploadPathAsOrigin() {
 		for (String mode : new String[] {null, "", " "}) {
 			JSONObject system = SeoDomainBinding.systemRecord("http://admin.example/",
-					SeoDomainBinding.storageAddress(mode), false);
+					SeoDomainBinding.storageAddress(mode), false, false);
 			assertEquals("admin.example", system.getString("admin"));
 			assertFalse(system.has("origin"));
 		}
@@ -113,15 +113,23 @@ public class SeoDomainBindingTest {
 
 	@Test
 	public void distinguishesAdminAndLocalAttachmentHostsFromCloudOrigin() {
-		assertTrue(SeoDomainBinding.systemRecord("http://127.0.0.1:80", "http://127.0.0.1/", true).isEmpty());
-		JSONObject local = SeoDomainBinding.systemRecord("http://Admin.Example:8090/", "//cdn.example/", true);
+		assertTrue(SeoDomainBinding.systemRecord("http://127.0.0.1:80", "http://127.0.0.1/", true, false).isEmpty());
+		JSONObject local = SeoDomainBinding.systemRecord("http://Admin.Example:8090/", "//cdn.example/", true, false);
 		assertEquals("admin.example", local.getString("admin"));
 		assertEquals("cdn.example", local.getString("attachments"));
-		assertFalse(SeoDomainBinding.systemRecord("admin.example", "https://admin.example/", true).has("attachments"));
+		assertFalse(SeoDomainBinding.systemRecord("admin.example", "https://admin.example/", true, false).has("attachments"));
 		String origin = "https://cdn.example:9090/resources/";
-		JSONObject cloud = SeoDomainBinding.systemRecord("admin.example", origin, false);
+		JSONObject cloud = SeoDomainBinding.systemRecord("admin.example", origin, false, false);
 		assertEquals(origin, cloud.getString("origin"));
 		assertFalse(cloud.has("attachments"));
+
+		// 开启副本后附件域名由公网机接收，旧域名不再作为出站地址。
+		JSONObject copy = SeoDomainBinding.systemRecord("admin.example", "https://CDN.Example/", false, true);
+		assertTrue(copy.getBoolean("keep_local_copy"));
+		assertEquals("cdn.example", copy.getString("attachments"));
+		assertFalse(copy.has("origin"));
+		assertFalse(cloud.has("keep_local_copy"));
+		assertFalse(SeoDomainBinding.systemRecord("admin.example", origin, true, true).has("keep_local_copy"));
 	}
 
 	@Test
