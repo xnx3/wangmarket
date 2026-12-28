@@ -20,23 +20,71 @@ import com.xnx3.wangmarket.admin.entity.Site;
 import net.sf.json.JSONObject;
 
 public class SeoDomainBindingTest {
+	private final SeoDomainBinding binding = new SeoDomainBinding(null, null);
+
+	@Test
+	public void historicalDuplicatesStayExcludedUntilTheNextSuccessfulFullSync() {
+		Site first = new Site();
+		first.setId(219);
+		first.setBindDomain("same.test");
+		Site second = new Site();
+		second.setId(220);
+		second.setBindDomain(" Same.TEST. ");
+		second.setDomain("s220");
+		Site third = new Site();
+		third.setId(221);
+		third.setBindDomain("other.test");
+		third.setDomain("s220");
+		java.util.List<Site> sites = Arrays.asList(third, second, first);
+		java.util.Map<Integer, java.util.List<String>> aliases = Collections.singletonMap(220,
+				Arrays.asList("other.test", "same.test"));
+
+		BaseVO result = binding.syncAll(sites, aliases, "assigned.test", (command, step, bytes) -> {
+			net.sf.json.JSONArray batch = net.sf.json.JSONArray.fromObject(new String(bytes, StandardCharsets.UTF_8));
+			assertEquals(Arrays.asList("same.test", "219.assigned.test"), batch.getJSONObject(0).getJSONArray("domains"));
+			assertEquals(Arrays.asList("s220.assigned.test", "other.test"), batch.getJSONObject(1).getJSONArray("domains"));
+			assertTrue(batch.getJSONObject(2).getJSONArray("domains").isEmpty());
+		});
+		assertEquals(BaseVO.SUCCESS, result.getResult());
+		assertEquals(" Same.TEST. ", second.getBindDomain());
+
+		// 小编号解绑后，日常冻结和发布仍使用上次全量同步确定的域名。
+		first.setBindDomain("");
+		second.setState(Site.STATE_FREEZE);
+		JSONObject frozen = binding.siteRecord(second, second.getBindDomain(), "assigned.test", aliases.get(220));
+		assertTrue(frozen.getBoolean("frozen"));
+		assertEquals(Arrays.asList("s220.assigned.test", "other.test"), frozen.getJSONArray("domains"));
+		assertEquals(BaseVO.FAILURE, binding.syncAll(sites, aliases, "assigned.test", (command, step, input) -> {
+			throw new IOException("导入失败");
+		}).getResult());
+		assertEquals(frozen, binding.siteRecord(second, second.getBindDomain(), "assigned.test", aliases.get(220)));
+
+		assertEquals(BaseVO.SUCCESS, binding.syncAll(sites, aliases, "assigned.test", (command, step, bytes) -> {
+			net.sf.json.JSONArray batch = net.sf.json.JSONArray.fromObject(new String(bytes, StandardCharsets.UTF_8));
+			assertEquals(Arrays.asList("219.assigned.test"), batch.getJSONObject(0).getJSONArray("domains"));
+			assertEquals("same.test", batch.getJSONObject(1).getJSONArray("domains").getString(0));
+		}).getResult());
+		assertEquals("same.test", binding.siteRecord(second, second.getBindDomain(), "assigned.test", aliases.get(220))
+				.getJSONArray("domains").getString(0));
+	}
+
 	@Test
 	public void renewalUpdatesTheDeadlineAndKeepsTheManualFreezeUntilUnfreeze() {
 		Site site = new Site();
 		site.setId(42);
 		site.setState(Site.STATE_FREEZE);
 		site.setExpiretime(1800000000);
-		assertTrue(SeoDomainBinding.siteRecord(site, "example.com", null, Collections.emptyList()).getBoolean("frozen"));
+		assertTrue(binding.siteRecord(site, "example.com", null, Collections.emptyList()).getBoolean("frozen"));
 
 		// 续费只延长有效期，公网记录仍应保留管理员设置的冻结状态和附加域名。
 		site.setExpiretime(1831622400);
-		JSONObject renewed = SeoDomainBinding.siteRecord(site, "example.com", null, Collections.singletonList("www.example.com"));
+		JSONObject renewed = binding.siteRecord(site, "example.com", null, Collections.singletonList("www.example.com"));
 		assertTrue(renewed.getBoolean("frozen"));
 		assertEquals(1831622400, renewed.getInt("expires_at"));
 		assertEquals(Arrays.asList("example.com", "www.example.com"), renewed.getJSONArray("domains"));
 
 		site.setState(Site.STATE_NORMAL);
-		JSONObject unfrozen = SeoDomainBinding.siteRecord(site, "example.com", null, Collections.singletonList("www.example.com"));
+		JSONObject unfrozen = binding.siteRecord(site, "example.com", null, Collections.singletonList("www.example.com"));
 		assertFalse(unfrozen.getBoolean("frozen"));
 		assertEquals(renewed.getInt("expires_at"), unfrozen.getInt("expires_at"));
 	}
@@ -46,10 +94,10 @@ public class SeoDomainBindingTest {
 		Site site = new Site();
 		site.setId(42);
 		site.setDomain("s42");
-		JSONObject record = SeoDomainBinding.siteRecord(site, "", "one.test,two.test",
+		JSONObject record = binding.siteRecord(site, "", "one.test,two.test",
 				Arrays.asList(" WWW.Example.COM. ", "www.example.com", "s42.one.test"));
 		assertEquals(Arrays.asList("s42.one.test", "s42.two.test", "www.example.com"), record.getJSONArray("domains"));
-		assertTrue(SeoDomainBinding.siteRecord(site, "", "", Collections.emptyList()).getJSONArray("domains").isEmpty());
+		assertTrue(binding.siteRecord(site, "", "", Collections.emptyList()).getJSONArray("domains").isEmpty());
 		assertFalse(record.has("full_site_published"));
 	}
 
@@ -82,7 +130,7 @@ public class SeoDomainBindingTest {
 		for (int id = 1; id <= 1000; id++) {
 			Site site = new Site();
 			site.setId(id);
-			records.add(SeoDomainBinding.siteRecord(site, id + ".example", "", Collections.emptyList()).toString());
+			records.add(binding.siteRecord(site, id + ".example", "", Collections.emptyList()).toString());
 		}
 		for (int limit : new int[] {8 * 1024 * 1024, 1024}) {
 			java.util.List<Integer> ids = new java.util.ArrayList<>();

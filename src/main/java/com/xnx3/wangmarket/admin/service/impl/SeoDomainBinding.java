@@ -8,9 +8,12 @@ import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -42,6 +45,9 @@ public class SeoDomainBinding {
 
 	private final SqlService sqlService;
 	private final JdbcTemplate jdbcTemplate;
+
+	// 只保留上次全量同步中每个站点被跳过的域名。预览和日常状态同步共用同一份结果。
+	private volatile Map<Integer, Set<String>> skippedDomains = Collections.emptyMap();
 
 	public SeoDomainBinding(SqlService sqlService, JdbcTemplate jdbcTemplate) {
 		this.sqlService = sqlService;
@@ -161,28 +167,67 @@ public class SeoDomainBinding {
 	}
 
 	public String exportSites() {
-		return "[" + String.join(",", records()) + "]";
+		return "[" + String.join(",", records(sqlService.findAll(Site.class), allAliases(),
+				SystemUtil.get("AUTO_ASSIGN_DOMAIN"), new HashMap<>())) + "]";
 	}
 
 	/** 启动时批量读两张表，避免逐站查询可选插件的附加域名。 */
-	private List<String> records() {
+	private Map<Integer, List<String>> allAliases() {
 		Map<Integer, List<String>> allAliases = new HashMap<>();
 		if (hasAliasTable()) {
 			jdbcTemplate.query("SELECT siteid, domain FROM " + ALIAS_TABLE, row -> {
 				allAliases.computeIfAbsent(row.getInt("siteid"), key -> new ArrayList<>()).add(row.getString("domain"));
 			});
 		}
+		return allAliases;
+	}
+
+	/** 先按编号分配规范化后的域名再分批。保留数据库原值，空域名站点仍需同步冻结和到期状态。 */
+	private static List<String> records(List<Site> sites, Map<Integer, List<String>> aliases, String assigned,
+			Map<Integer, Set<String>> skipped) {
+		List<Site> ordered = new ArrayList<>(sites);
+		ordered.sort(Comparator.comparingInt(Site::getId));
+		Map<String, Integer> owners = new HashMap<>();
 		List<String> output = new ArrayList<>();
-		String assigned = SystemUtil.get("AUTO_ASSIGN_DOMAIN");
-		for (Site site : sqlService.findAll(Site.class)) {
-			output.add(siteRecord(site, site.getBindDomain(), assigned,
-					allAliases.getOrDefault(site.getId(), Collections.emptyList())).toString());
+		for (Site site : ordered) {
+			int id = site.getId();
+			Set<String> names = DomainUtil.domains(site.getBindDomain(), site.getDomain(), assigned,
+					aliases.getOrDefault(id, Collections.emptyList()));
+			names.removeIf(name -> {
+				Integer owner = owners.putIfAbsent(name, id);
+				if (owner == null) {
+					return false;
+				}
+				skipped.computeIfAbsent(id, key -> new HashSet<>()).add(name);
+				LOGGER.warning("域名 " + name + " 重复，保留站点 " + owner + "，跳过站点 " + id + " 的该域名");
+				return true;
+			});
+			output.add(siteRecord(site, names).toString());
 		}
 		return output;
 	}
 
-	public BaseVO syncAll() {
-		return importSites(records(), 8 * 1024 * 1024, SeoDomainBinding::execute);
+	public synchronized BaseVO syncAll() {
+		return syncAll(sqlService.findAll(Site.class), allAliases(), SystemUtil.get("AUTO_ASSIGN_DOMAIN"), SeoDomainBinding::execute);
+	}
+
+	BaseVO syncAll(List<Site> sites, Map<Integer, List<String>> aliases, String assigned, RemoteCommand remote) {
+		Map<Integer, Set<String>> skipped = new HashMap<>();
+		List<String> batch = records(sites, aliases, assigned, skipped);
+		BaseVO result = importSites(batch, 8 * 1024 * 1024, remote);
+		// 只有所有批次成功才切换。原站解绑后，下次全量同步重新计算归属。
+		if (result.getResult() == BaseVO.SUCCESS) {
+			skippedDomains = skipped;
+		}
+		return result;
+	}
+
+	/** 主域名、自动域名和插件域名共用同一过滤规则，单站刷新不能抢占历史重名。 */
+	public void removeSkippedDomains(int siteId, Set<String> names) {
+		Set<String> skipped = skippedDomains.get(siteId);
+		if (skipped != null) {
+			names.removeAll(skipped);
+		}
 	}
 
 	/** 以 Rust 序列化到控制套接字的实际字节数分批，计入外层命令和 serde 补全的缺省字段。 */
@@ -242,10 +287,16 @@ public class SeoDomainBinding {
 		}));
 	}
 
-	static JSONObject siteRecord(Site site, String domain, String assigned, List<String> aliases) {
+	JSONObject siteRecord(Site site, String domain, String assigned, List<String> aliases) {
+		Set<String> names = DomainUtil.domains(domain, site.getDomain(), assigned, aliases);
+		removeSkippedDomains(site.getId(), names);
+		return siteRecord(site, names);
+	}
+
+	private static JSONObject siteRecord(Site site, Set<String> names) {
 		JSONObject payload = new JSONObject();
 		payload.put("id", site.getId());
-		payload.put("domains", JSONArray.fromObject(DomainUtil.domains(domain, site.getDomain(), assigned, aliases)));
+		payload.put("domains", JSONArray.fromObject(names));
 		payload.put("frozen", Site.STATE_FREEZE.equals(site.getState()));
 		payload.put("expires_at", site.getExpiretime() == null ? 0 : Math.max(0, site.getExpiretime()));
 		return payload;
