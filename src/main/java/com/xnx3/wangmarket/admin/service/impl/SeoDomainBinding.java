@@ -167,11 +167,28 @@ public class SeoDomainBinding {
 	}
 
 	public String exportSites() {
-		return "[" + String.join(",", records(sqlService.findAll(Site.class), allAliases(),
+		return "[" + String.join(",", records(readSites(), allAliases(),
 				SystemUtil.get("AUTO_ASSIGN_DOMAIN"), new HashMap<>())) + "]";
 	}
 
-	/** 启动时批量读两张表，避免逐站查询可选插件的附加域名。 */
+	/**
+	 * 全量同步和导出只读取路由所需的五列。旧站点的域名、容量等字段可能为空，
+	 * 直接加载受 Hibernate 管理的实体会把 getter 补出的默认值写回旧记录。
+	 * 这里构造的对象只用于生成同步数据，不加入持久化会话。
+	 */
+	List<Site> readSites() {
+		return jdbcTemplate.query("SELECT id, domain, bind_domain, state, expiretime FROM site", (row, index) -> {
+			Site site = new Site();
+			site.setId(row.getInt("id"));
+			site.setDomain(row.getString("domain"));
+			site.setBindDomain(row.getString("bind_domain"));
+			site.setState(row.getShort("state"));
+			site.setExpiretime(row.getInt("expiretime"));
+			return site;
+		});
+	}
+
+	/** 启动时批量读取可选插件的附加域名，避免逐站查询。 */
 	private Map<Integer, List<String>> allAliases() {
 		Map<Integer, List<String>> allAliases = new HashMap<>();
 		if (hasAliasTable()) {
@@ -208,7 +225,7 @@ public class SeoDomainBinding {
 	}
 
 	public synchronized BaseVO syncAll() {
-		return syncAll(sqlService.findAll(Site.class), allAliases(), SystemUtil.get("AUTO_ASSIGN_DOMAIN"), SeoDomainBinding::execute);
+		return syncAll(readSites(), allAliases(), SystemUtil.get("AUTO_ASSIGN_DOMAIN"), SeoDomainBinding::execute);
 	}
 
 	BaseVO syncAll(List<Site> sites, Map<Integer, List<String>> aliases, String assigned, RemoteCommand remote) {

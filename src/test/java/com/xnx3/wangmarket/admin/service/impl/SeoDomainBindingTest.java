@@ -164,6 +164,28 @@ public class SeoDomainBindingTest {
 	}
 
 	@Test
+	public void readingLegacySitesPreservesEmptyDatabaseValues() {
+		SingleConnectionDataSource database = new SingleConnectionDataSource("jdbc:sqlite::memory:", true);
+		try {
+			JdbcTemplate jdbc = new JdbcTemplate(database);
+			jdbc.execute("CREATE TABLE site (id INTEGER, domain TEXT, bind_domain TEXT, state INTEGER, expiretime INTEGER, news_size INTEGER)");
+			jdbc.update("INSERT INTO site VALUES (221, '', 'Same.TEST.', ?, NULL, NULL)", Site.STATE_FREEZE);
+			// 让意外写入直接导致测试失败，连空字段自动填默认值也不能落库。
+			jdbc.execute("PRAGMA query_only = ON");
+			SeoDomainBinding reader = new SeoDomainBinding(null, jdbc);
+			Site site = reader.readSites().get(0);
+			JSONObject data = reader.siteRecord(site, site.getBindDomain(), "assigned.test", Collections.emptyList());
+			assertEquals(Arrays.asList("same.test", "221.assigned.test"), data.getJSONArray("domains"));
+			assertTrue(data.getBoolean("frozen"));
+			assertEquals(0, data.getInt("expires_at"));
+			assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM site WHERE id = 221 "
+					+ "AND domain = '' AND bind_domain = 'Same.TEST.' AND expiretime IS NULL AND news_size IS NULL", Integer.class));
+		} finally {
+			database.destroy();
+		}
+	}
+
+	@Test
 	public void optionalPluginTableProtectsDomainsAlreadyAssignedToOtherSites() {
 		SingleConnectionDataSource database = new SingleConnectionDataSource("jdbc:sqlite::memory:", true);
 		try {
