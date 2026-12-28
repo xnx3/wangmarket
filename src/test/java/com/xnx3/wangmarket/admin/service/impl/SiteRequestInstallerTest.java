@@ -12,6 +12,12 @@ import com.xnx3.wangmarket.system.PublishUtil;
 
 public class SiteRequestInstallerTest {
 	@Test
+	public void installerUsesThePublishedSiteRequestForVersionEight() {
+		// 公共地址也能返回 HTTP 200，单测需检查实际使用的版本目录。
+		assertEquals("https://down.zvo.cn/wangmarket/version/v8.0/site-request", SiteRequestInstaller.DOWNLOAD);
+	}
+
+	@Test
 	public void adminTargetIsOnlyAHostAndPort() throws IOException {
 		SiteRequestInstaller.validateAdminTarget("192.168.1.20:8085");
 		SiteRequestInstaller.validateAdminTarget("internal.example:80");
