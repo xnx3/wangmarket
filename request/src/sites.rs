@@ -75,13 +75,34 @@ struct Registry {
 }
 
 impl Registry {
-    fn build(mut system: System, sites: BTreeMap<u32, Arc<Site>>) -> io::Result<Self> {
-        let mut domains = HashMap::new();
-        for site in sites.values() {
-            for domain in &site.domains {
-                if domains.insert(domain.clone(), Arc::clone(site)).is_some() {
-                    return Err(invalid(format!("域名已被其他站点绑定：{domain}")));
+    fn build(
+        mut system: System,
+        mut sites: BTreeMap<u32, Arc<Site>>,
+        importing: bool,
+    ) -> io::Result<Self> {
+        let mut domains: HashMap<String, Arc<Site>> = HashMap::new();
+        // BTreeMap 按编号升序遍历合并后的整张表，历史重名的归属与导入顺序和分批无关。
+        for site in sites.values_mut() {
+            if let Some(conflict) = site.domains.iter().find(|name| domains.contains_key(*name)) {
+                // 日常新绑域名仍向管理员报告冲突。仅批量导入时容忍历史重复绑定。
+                if !importing {
+                    return Err(invalid(format!("域名已被其他站点绑定：{conflict}")));
                 }
+                let id = site.id;
+                // 只复制有冲突的站点，保留其他域名、状态及零域名站点，避免改变生效中的快照。
+                Arc::make_mut(site).domains.retain(|name| {
+                    if let Some(owner) = domains.get(name) {
+                        eprintln!(
+                            "导入时域名 {name} 重复，保留站点 {}，跳过站点 {id} 的该域名",
+                            owner.id
+                        );
+                        return false;
+                    }
+                    true
+                });
+            }
+            for domain in &site.domains {
+                domains.insert(domain.clone(), Arc::clone(site));
             }
         }
         for host in [&mut system.admin, &mut system.attachments]
@@ -117,7 +138,7 @@ impl Registry {
     }
 
     // 先合并整批记录再校验最终归属，允许同一批次内转移域名。
-    fn merge(&self, records: Vec<Site>) -> io::Result<Self> {
+    fn merge(&self, records: Vec<Site>, importing: bool) -> io::Result<Self> {
         let mut sites = self.sites.clone();
         let mut seen = std::collections::HashSet::new();
         for mut site in records {
@@ -130,7 +151,7 @@ impl Registry {
             }
             sites.insert(site.id, Arc::new(site));
         }
-        Self::build(self.system.clone(), sites)
+        Self::build(self.system.clone(), sites, importing)
     }
 }
 
@@ -156,7 +177,7 @@ impl Sites {
                     system: snapshot.system,
                     ..Registry::default()
                 }
-                .merge(snapshot.sites)?
+                .merge(snapshot.sites, false)?
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Registry::default(),
             Err(error) => return Err(error),
@@ -224,16 +245,16 @@ impl Sites {
     }
 
     /// 所有写入串行提交；文件落盘期间读请求继续使用原快照。
-    pub fn apply(&self, records: Vec<Site>) -> io::Result<()> {
+    pub fn apply(&self, records: Vec<Site>, importing: bool) -> io::Result<()> {
         let _update = self.update.lock().unwrap();
-        let next = self.registry.read().unwrap().merge(records)?;
+        let next = self.registry.read().unwrap().merge(records, importing)?;
         self.save(next)
     }
 
     pub fn system(&self, system: System) -> io::Result<()> {
         let _update = self.update.lock().unwrap();
         let sites = self.registry.read().unwrap().sites.clone();
-        self.save(Registry::build(system, sites)?)
+        self.save(Registry::build(system, sites, false)?)
     }
 
     /// 仅显式删除站点时移除记录。解绑最后一个域名使用空域名列表同步。
@@ -249,7 +270,7 @@ impl Sites {
         if sites.remove(&id).is_none() {
             return Ok(());
         }
-        self.save(Registry::build(system, sites)?)
+        self.save(Registry::build(system, sites, false)?)
     }
 
     fn save(&self, next: Registry) -> io::Result<()> {
@@ -318,12 +339,15 @@ mod tests {
         let sites = Sites::load(path.clone())?;
         let mut first = record(1, "One.example.");
         first.full_site_published = true;
-        sites.apply(vec![first, record(2, "two.example")])?;
-        sites.apply(vec![record(1, "new.example")])?;
+        sites.apply(vec![first, record(2, "two.example")], false)?;
+        sites.apply(vec![record(1, "new.example")], false)?;
         assert!(sites.lookup("one.example").is_none());
         assert!(sites.lookup("new.example").unwrap().full_site_published);
         assert!(sites
-            .apply(vec![record(1, "Two.example"), record(3, "three.example")])
+            .apply(
+                vec![record(1, "Two.example"), record(3, "three.example")],
+                false
+            )
             .is_err());
         assert!(sites
             .system(System {
@@ -341,14 +365,54 @@ mod tests {
     }
 
     #[test]
+    fn import_keeps_lowest_id_across_batches_and_preserves_other_bindings() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("sites.json");
+        let sites = Sites::load(path.clone())?;
+        let mut late = record(220, "Same.Test.");
+        late.domains.push("other.test".into());
+        late.full_site_published = true;
+        late.frozen = true;
+        late.expires_at = 123;
+        sites.apply(vec![late.clone()], true)?;
+        let old = sites.lookup("same.test").unwrap();
+
+        // 小编号最后到达，另一个站点失去唯一的重复域名。重发旧记录也应得到相同结果。
+        sites.apply(
+            vec![record(221, "SAME.TEST"), record(219, "same.test")],
+            true,
+        )?;
+        sites.apply(vec![late], true)?;
+        assert!(old.domains.contains(&"same.test".to_string()));
+        let restored = Sites::load(path)?;
+        assert_eq!(restored.lookup("same.test").unwrap().id, 219);
+        assert!(restored.by_id(221).unwrap().domains.is_empty());
+        let other = restored.lookup("other.test").unwrap();
+        assert_eq!(other.id, 220);
+        assert_eq!(other.domains, ["other.test"]);
+        assert!(other.full_site_published && other.frozen);
+        assert_eq!(other.expires_at, 123);
+
+        // 即使站点编号更小，日常绑定也不能夺取已分配域名，系统入口同样受保护。
+        assert!(restored.apply(vec![record(1, "same.test")], false).is_err());
+        restored.system(System {
+            admin: Some("admin.test".into()),
+            ..Default::default()
+        })?;
+        assert!(restored.apply(vec![record(2, "admin.test")], true).is_err());
+        assert_eq!(restored.lookup("same.test").unwrap().id, 219);
+        Ok(())
+    }
+
+    #[test]
     fn failed_write_keeps_live_map() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("state");
         let sites = Sites::load(path.clone())?;
-        sites.apply(vec![record(5, "old.example")])?;
+        sites.apply(vec![record(5, "old.example")], false)?;
         fs::remove_file(&path)?;
         fs::create_dir(&path)?;
-        assert!(sites.apply(vec![record(5, "new.example")]).is_err());
+        assert!(sites.apply(vec![record(5, "new.example")], false).is_err());
         assert_eq!(sites.lookup("old.example").unwrap().id, 5);
         Ok(())
     }

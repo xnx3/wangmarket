@@ -277,8 +277,8 @@ async fn handle_control(
         match command {
             Command::System { system } => sites.system(system)?,
             Command::Delete { site } => sites.delete(site.id)?,
-            Command::Sync { site } => sites.apply(vec![site])?,
-            Command::Import { sites: records } => sites.apply(records)?,
+            Command::Sync { site } => sites.apply(vec![site], false)?,
+            Command::Import { sites: records } => sites.apply(records, true)?,
             Command::Traffic { date } => {
                 return traffic
                     .list(date.as_deref(), sites.ids())
