@@ -119,7 +119,12 @@ impl Registry {
         if system.admin.is_some() && system.admin == system.attachments {
             return Err(invalid("后台和独立附件入口不能使用同一域名"));
         }
-        if let Some(base) = &system.origin {
+        if let Some(base) = &mut system.origin {
+            // 老站的 //域名/路径 由浏览器跟随页面协议。服务端回源需要绝对地址，
+            // 只为内部回源补齐 HTTP，保留显式协议，再统一校验主机名和域名冲突。
+            if base.starts_with("//") {
+                base.insert_str(0, "http:");
+            }
             let uri = base
                 .parse::<hyper::Uri>()
                 .map_err(|_| invalid("云存储地址无效"))?;
