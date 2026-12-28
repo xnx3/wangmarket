@@ -102,11 +102,22 @@ public class DomainUtil {
 		if (site == null) {
 			return "";
 		}
-		Set<String> names = domains(site.getBindDomain(), site.getDomain(),
-				SystemUtil.get("AUTO_ASSIGN_DOMAIN"), java.util.Collections.emptyList());
-		// 仅主域名及自动域名均不可用时才查询可选插件表。
-		if (names.isEmpty() && site.getId() != null && site.getId() > 0 && SpringUtil.getApplicationContext() != null) {
-			names = domains(null, null, null, SpringUtil.getBean(SeoDomainBinding.class).aliases(site.getId()));
+		SeoDomainBinding binding = null;
+		if (site.getId() != null && site.getId() > 0 && SpringUtil.getApplicationContext() != null) {
+			binding = SpringUtil.getBean(SeoDomainBinding.class);
+		}
+		return getDomain(site, SystemUtil.get("AUTO_ASSIGN_DOMAIN"), binding);
+	}
+
+	static String getDomain(Site site, String assigned, SeoDomainBinding binding) {
+		Set<String> names = domains(site.getBindDomain(), site.getDomain(), assigned, java.util.Collections.emptyList());
+		if (binding != null) {
+			// 先排除全量同步时归其他站点的域名，避免预览或生成的链接指向其他站点。
+			binding.removeSkippedDomains(site.getId(), names);
+			if (names.isEmpty()) {
+				names = domains(null, null, null, binding.aliases(site.getId()));
+				binding.removeSkippedDomains(site.getId(), names);
+			}
 		}
 		return names.isEmpty() ? "" : names.iterator().next();
 	}
