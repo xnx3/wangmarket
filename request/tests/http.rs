@@ -357,11 +357,12 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     assert!(request("www.example.com", "/fileupload/photo.png", "")?.ends_with("photo"));
     assert!(root.join("42").is_dir());
 
+    // 模拟旧站同步 //域名/路径。由实际监听的 HTTP 服务验证补全协议后能取回页面，
     // 云端仅收到完整的 GET，分段下载和多域名复用均在本地完成。
     let origin = TcpListener::bind("127.0.0.1:0")?;
     update(
         "system",
-        json!({"origin":format!("http://{}/old/",origin.local_addr()?)}),
+        json!({"origin":format!("//{}/old/",origin.local_addr()?)}),
     )?;
     let publish_dir = directory.clone();
     let worker = thread::spawn(move || -> io::Result<()> {
@@ -431,7 +432,10 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     let source = TcpListener::bind("127.0.0.1:0")?;
     fs::write(
         &config,
-        format!("fileupload.origin-url=http://{}/backup/", source.local_addr()?),
+        format!(
+            "fileupload.origin-url=http://{}/backup/",
+            source.local_addr()?
+        ),
     )?;
     let with_origin = start()?;
     update("system", copies.clone())?;
