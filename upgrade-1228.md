@@ -2,7 +2,7 @@
 
 请在用户指定的那台 Linux 服务器上完成一次手动升级，随后实际访问管理后台、已发布的网站和旧附件，检查数据、插件、日志及流量，最后按第 7 节汇报。即使脚本退出码为 0，也要做完第 4、5 节。此次仅操作指定服务器，保留全局升级列表 `version.list` 的现有发布进度。
 
-**适用范围**　旧版 Java 在同一台机器上提供后台和网站访问，使用 `/mnt/tomcat8`，主程序为 `wangmarket-7.4.0.jar`，首次安装 `site-request`。这一步会短暂停止 Tomcat。请安排在访问较少时执行，文件复制和端口交接期间尽量避免上传、编辑、发布。保持 SSH 会话，已有 tmux 或 screen 时可在其中运行。
+**适用范围**　旧版 Java 在同一台机器上提供后台和网站访问，使用 `/mnt/tomcat8`，主程序为 `wangmarket-7.4.0.jar`，首次安装 `site-request`。这一步会短暂停止 Tomcat。请安排在访问较少时执行，文件复制和端口交接期间尽量避免上传、编辑、发布。第 3 节在后台执行升级，SSH 断开后按日志核对进度。上次执行中断时先看第 2.2 节。
 
 ## 1. 升级前先记录能正常工作的样本
 
@@ -29,7 +29,7 @@ uname -sm
 grep -E '^(NAME|VERSION_ID)=' /etc/os-release
 date '+%F %T %Z'
 test -d /run/systemd/system && echo 'systemd 已运行'
-for tool in bash tar wget unzip curl systemctl runuser install useradd; do
+for tool in bash nohup tar wget unzip curl systemctl runuser install useradd; do
     command -v "$tool" || echo "缺少 $tool"
 done
 if command -v python3 >/dev/null; then
@@ -66,7 +66,34 @@ df -i /mnt "$web"
 
 若缺少包管理器、CentOS 7 软件源失效、找不到安装包或解释器验证失败，脚本会在创建迁移目录和停止 Tomcat 前退出。检查升级日志中第一条具体错误，记录系统版本并核对原网站仍能访问。保留当前软件源和系统自带的 `/usr/bin/python`，将具体问题和处理选项交给用户确认。修复依赖后重新执行第 3 节。
 
-## 3. 下载并执行一次升级
+### 2.2 已经交接端口，SSH 会话中断后怎样继续
+
+先在服务器核实当前状态。下例中的 8080 是旧版网站端口，按本次实际值替换。查本轮日志中记录的备份目录，读取其中的 `ports`，第二列是新版 Tomcat 内部端口，也要核对。若用第 3 节的新命令启动，先查本轮脚本路径对应的退出码。
+
+```bash
+tail -n 60 /root/wangmarket-upgrade-8.0.log
+pgrep -f '[v]7[.]4[.]0-v8[.]0[.]0[.]sh' || true
+pgrep -f '[o]rg.apache.catalina.startup.Bootstrap' || true
+ls -l /mnt/tomcat8/webapps/ROOT/WEB-INF/lib/wangmarket-[0-9]*.jar
+systemctl show site-request -p LoadState -p ActiveState -p MainPID
+if [ -e /mnt/wangmarket/site-request ]; then ls -l /mnt/wangmarket/site-request; fi
+ss -ltnp
+tail -n 60 /mnt/tomcat8/logs/catalina.out
+```
+
+- **升级或恢复进程仍在运行**　继续观察本轮日志和监听情况，等它结束。重复启动可能同时操作同一批文件。
+- **已切换至 8.0.0**　核对本次备份目录的 `sites-synced`、服务、端口和原登录入口。满足成功条件时直接做第 4、5 节。若只完成部分切换，先查第 6 节。
+- **已回到 7.4.0**　确认上一轮进程已退出，主包、插件、`server.xml` 已恢复，`site-request` 程序和服务已撤回。保留原目录、迁移副本和备份。一次新的升级会使用新的备份目录及同步标记，已复制的同名文件会保留。
+
+当前版本脚本在切换前会执行 `shutdown.sh`，Tomcat 已退出时这一步可能报错。对于已经恢复到 7.4.0 的机器，若原 Tomcat 进程存在，先查它的启动日志并等待就绪，避免重复启动。若确认该进程已退出、原端口空闲，按原运行账号、Java 环境和原服务方式启动一次。原本用 Tomcat 自带脚本启动的机器可执行下列命令。
+
+```bash
+nohup /mnt/tomcat8/bin/startup.sh </dev/null >>/mnt/tomcat8/logs/catalina.out 2>&1 &
+```
+
+等 `ss -ltnp` 显示原端口由 Tomcat 监听，再检查原登录地址，例如 `curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/login.do`。确认上次升级中止的具体原因已解决后，使用第 3 节的后台命令重新发起升级。后续验收以本次 8.0.0 的结果为准。
+
+## 3. 下载并在后台执行一次升级
 
 使用部署仓库已核对的固定提交 `c24a9e414843826efcaca144bb76213c07cf925d`。整段在 Bash 中运行。脚本自行停止和启动 Tomcat，下载失败或语法检查失败会在执行前退出。日志追加到 `/root/wangmarket-upgrade-8.0.log`，记录本次开始时间以区分历史执行。
 
@@ -80,24 +107,31 @@ df -i /mnt "$web"
     wget -nv -O "$script" "$url"
     test -s "$script"
     bash -n "$script"
-    echo "开始 $(date '+%F %T %Z')，脚本 $script" | tee -a "$log"
-    # 分别保留升级脚本与 tee 的退出码，避免只看到日志写入成功。
-    set +e
-    bash "$script" 2>&1 | tee -a "$log"
-    results=("${PIPESTATUS[@]}")
-    echo "升级退出码 ${results[0]}，日志退出码 ${results[1]}" | tee -a "$log"
-    if [ "${results[0]}" -ne 0 ]; then exit "${results[0]}"; fi
-    exit "${results[1]}"
+    # 关闭终端时由 nohup 忽略 SIGHUP。标准流直接连接文件，避免终端上的 tee 退出后中断升级。
+    echo "开始 $(date '+%F %T %Z')，脚本 $script" >> "$log"
+    nohup bash -c '
+        bash "$1"
+        rc=$?
+        echo "脚本 $1 升级退出码 $rc"
+        exit "$rc"
+    ' _ "$script" </dev/null >>"$log" 2>&1 &
+    echo "后台进程 $!，本次脚本 $script，日志 $log"
 )
 ```
 
-脚本按以下顺序执行，终端长时间没有输出时可另开会话查看日志和磁盘使用情况。保持同一轮任务运行，避免重复启动。
+保存上面输出的进程号和脚本完整路径。启动命令返回后继续跟进。使用下方命令查进度，每次只读最后几行，SSH 断开后重新连接也可查看。根据**本次脚本完整路径**查找“升级退出码”，避免误读上一次结果。
+
+```bash
+tail -n 40 /root/wangmarket-upgrade-8.0.log
+```
+
+后台进程仍在时继续等待。若进程退出且缺少本轮结果，按第 2.2 节检查。退出码为 0 后继续第 4、5 节，非零转第 6 节。升级过程如下。
 
 1. 创建 `/mnt/wangmarket/` 下的 `site/`、`websiteTemplate/`、`data/`、`logs/` 和本次独立的 `backup-XXXXXXXX/`，备份原配置和主程序。选用原公网端口，Tomcat 改为监听 `127.0.0.1`，内部端口从 8085 起找可用值并跳过公网端口。
 2. 下载下表中的适用文件，从新版主 JAR 提取安装器和 systemd 服务文件。可选插件只更新已安装的旧版，保留已达到目标或更高版本的插件。其余插件沿用原有安装。
 3. 存在待迁移目录时创建并核对 `files.tar.gz`，复制时核对文件内容，保留原目录。该归档覆盖脚本选中的本地目录，数据库和云端对象另行管理。
 4. 停止 Tomcat，交接端口、替换程序包，安装并启动 `site-request`，设置站点目录及后续新建目录的访问权限，再启动新版 Tomcat。
-5. 等待 Java 完成系统入口和全站同步，在本次备份目录创建空文件 `sites-synced`，并通过公网端口请求 `/health` 和 `/login.do`。成功时输出实际网站端口、管理后台地址和备份目录。保存这一行。脚本失败时转第 6 节。仅日志写入失败时先检查实际运行状态。
+5. 等待 Java 完成系统入口和全站同步，在本次备份目录创建空文件 `sites-synced`，并通过公网端口请求 `/health` 和 `/login.do`。成功时输出实际网站端口、管理后台地址和备份目录。保存这一行。
 
 | 文件 | 脚本使用的下载地址 |
 | --- | --- |
@@ -201,7 +235,7 @@ grep -F "$probe" "/mnt/wangmarket/logs/$day.log" | tail -n 10
 
 ## 6. 失败时保留现场并核对恢复结果
 
-先记录出错时间、第一条具体错误、退出码、实际端口和备份目录。SSH 中断后先确认升级进程和日志进度。按本次时间段在服务器本地查看以下信息，汇报时仅摘录脱敏的相关行。
+先记录出错时间、第一条具体错误、退出码、实际端口和备份目录。SSH 中断后按第 2.2 节核对升级进程和日志进度。按本次时间段在服务器本地查看以下信息，汇报时仅摘录脱敏的相关行。
 
 ```bash
 tail -n 100 /root/wangmarket-upgrade-8.0.log
