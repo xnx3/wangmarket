@@ -422,6 +422,39 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         "new edition"
     );
     worker.join().unwrap()?;
+    // 从已有云端地址切换到附件副本模式。缺省时不能再请求旧地址。
+    let copies = json!({"attachments":"cdn.example.com", "keep_local_copy":true});
+    update("system", copies.clone())?;
+    assert!(request("www.example.com", "/legacy.html", "")?.starts_with("HTTP/1.1 404"));
+    drop(_unbound);
+
+    let source = TcpListener::bind("127.0.0.1:0")?;
+    fs::write(
+        &config,
+        format!("fileupload.origin-url=http://{}/backup/", source.local_addr()?),
+    )?;
+    let with_origin = start()?;
+    update("system", copies.clone())?;
+    assert!(request("cdn.example.com", "/site/42/news/lost.jpg", "")?.starts_with("HTTP/1.1 404"));
+    assert!(request("cdn.example.com", "/site/42/lost.html", "")?.starts_with("HTTP/1.1 404"));
+    assert!(request("cdn.example.com", "/site/42/fileupload/photo.png", "")?.ends_with("photo"));
+    // 若缺失的附件也发起回源，监听端收到的首个请求就会出错。
+    let worker = thread::spawn(move || -> io::Result<()> {
+        let (mut stream, _) = source.accept()?;
+        let mut buf = [0; 2048];
+        let size = stream.read(&mut buf)?;
+        assert!(buf[..size].starts_with(b"GET /backup/site/42/legacy.html HTTP/1.1"));
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nold")
+    });
+    assert!(request("www.example.com", "/legacy.html", "")?.ends_with("old"));
+    worker.join().unwrap()?;
+    drop(with_origin);
+
+    fs::write(&config, "fileupload.origin-url=  ")?;
+    let _cleared = start()?;
+    assert!(request("www.example.com", "/cleared.html", "")?.starts_with("HTTP/1.1 404"));
+    update("system", copies)?;
+    assert!(request("www.example.com", "/cleared.html", "")?.starts_with("HTTP/1.1 404"));
     record["full_site_published"] = json!(true);
     update("sync", record.clone())?;
     assert!(request("www.example.com", "/other.html", "")?.starts_with("HTTP/1.1 404"));
