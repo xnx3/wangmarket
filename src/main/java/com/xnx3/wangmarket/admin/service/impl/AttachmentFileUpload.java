@@ -27,7 +27,7 @@ import cn.zvo.fileupload.vo.UploadFileVO;
  * 在 FileUpload 已处理完图片、生成最终文件名后同步站点附件。
  * 保留真实的第三方存储对象，存储类型识别、模板源文件及整站 HTML 各走原流程。
  */
-final class AttachmentFileUpload extends FileUpload {
+public final class AttachmentFileUpload extends FileUpload {
 	private static final Logger LOGGER = Logger.getLogger(AttachmentFileUpload.class.getName());
 	private static final Pattern SITE_FILE = Pattern.compile("site/([1-9][0-9]*)/(.+)");
 	private final Path root;
@@ -105,9 +105,62 @@ final class AttachmentFileUpload extends FileUpload {
 		}
 	}
 
+	/** 控制器只有取得真实删除结果才能告诉用户删除成功。旧组件的 delete 方法会丢弃结果。 */
+	public static boolean deleteCloudFile(int siteId, String fileName) {
+		String key = "site/" + siteId + "/" + fileName;
+		if (FileUploadUtil.fileupload instanceof AttachmentFileUpload) {
+			return ((AttachmentFileUpload) FileUploadUtil.fileupload).deleteFile(key);
+		}
+		FileUploadUtil.fileupload.delete(key);
+		return true;
+	}
+
+	/** 头图、轮播图等替换时也通过 FileUpload 删除旧对象，复用同一条删除路径。 */
+	@Override
+	public void delete(String key) {
+		deleteFile(key);
+	}
+
+	private boolean deleteFile(String key) {
+		Matcher file = SITE_FILE.matcher(key);
+		if (getStorage() instanceof LocalStorage || !file.matches() || !attachment(file.group(2))) {
+			super.delete(key);
+			return true;
+		}
+		String relative = file.group(2);
+		if (SitePageUtil.relativePathError(relative, "附件路径") != null) {
+			return false;
+		}
+		try {
+			int siteId = Integer.parseInt(file.group(1));
+			synchronized (SeparatedSitePublisher.siteLock(siteId)) {
+				com.xnx3.BaseVO result = getStorage().delete(key);
+				if (result == null || result.getResult() != com.xnx3.BaseVO.SUCCESS) {
+					LOGGER.warning("云端附件删除失败，保留网站副本：" + key);
+					return false;
+				}
+				Path siteRoot = root.resolve(file.group(1));
+				if (remote != null) {
+					SeparatedSitePublisher.deleteAttachment(siteRoot.toString(), relative);
+				} else {
+					SitePageUtil.checkLocalPath(root + "/", file.group(1) + "/" + relative);
+					Path target = siteRoot.resolve(relative);
+					if (!Files.notExists(target) && !Files.isRegularFile(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+						throw new IOException("仅允许删除普通附件文件");
+					}
+					Files.deleteIfExists(target);
+				}
+			}
+			return true;
+		} catch (Exception e) {
+			LOGGER.log(Level.WARNING, "删除附件失败：" + key, e);
+			return false;
+		}
+	}
+
 	/** 在站点目录创建临时文件以继承读取权限，复制完成后原子替换，保留失败前的旧文件。 */
 	private static void publishLocal(Path source, Path siteRoot, String relative) throws IOException {
-		SitePageUtil.checkLocalPath(siteRoot + "/", relative);
+		SitePageUtil.checkLocalPath(siteRoot.getParent() + "/", siteRoot.getFileName() + "/" + relative);
 		Path target = siteRoot.resolve(relative);
 		Files.createDirectories(target.getParent());
 		Path pending = target.resolveSibling(".upload-" + UUID.randomUUID());

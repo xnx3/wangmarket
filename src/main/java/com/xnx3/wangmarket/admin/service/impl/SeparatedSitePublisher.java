@@ -515,6 +515,31 @@ public final class SeparatedSitePublisher {
 		void put(Path source, String siteRoot, String relativePath) throws IOException, JSchException, SftpException;
 	}
 
+	/** 仅清理一个远程附件。逐级检查父目录，拒绝穿过符号链接，文件已缺失视作完成。 */
+	static void deleteAttachment(String siteRoot, String relativePath)
+			throws IOException, JSchException, SftpException {
+		withPublishedSftp(channel -> {
+			try {
+				String parent = siteRoot;
+				for (String part : relativePath.split("/")) {
+					if (!channel.lstat(parent).isDir()) {
+						throw new IOException("附件父目录无效");
+					}
+					parent += "/" + part;
+				}
+				SftpATTRS file = channel.lstat(parent);
+				if (!file.isReg()) {
+					throw new IOException("仅允许删除普通附件文件");
+				}
+				channel.rm(parent);
+			} catch (SftpException e) {
+				if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) {
+					throw e;
+				}
+			}
+		});
+	}
+
 	static void uploadAttachment(Path source, String siteRoot, String relativePath)
 			throws IOException, JSchException, SftpException {
 		withPublishedSftp(channel -> {

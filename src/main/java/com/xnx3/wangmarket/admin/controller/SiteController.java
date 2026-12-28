@@ -49,6 +49,7 @@ import com.xnx3.wangmarket.admin.entity.SiteData;
 import com.xnx3.wangmarket.admin.service.NewsService;
 import com.xnx3.wangmarket.admin.service.SiteColumnService;
 import com.xnx3.wangmarket.admin.service.SiteService;
+import com.xnx3.wangmarket.admin.service.impl.AttachmentFileUpload;
 import com.xnx3.wangmarket.admin.service.impl.SeparatedSitePublisher;
 import com.xnx3.wangmarket.admin.util.ActionLogUtil;
 import com.xnx3.wangmarket.admin.util.DomainUtil;
@@ -667,8 +668,9 @@ public class SiteController extends BaseController {
 				writeDeleteFileResult(response, false, HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
-		}else{
-			AttachmentUtil.deleteObject("site/"+siteId+"/"+fileName);
+		}else if(!AttachmentFileUpload.deleteCloudFile(siteId, fileName)){
+			writeDeleteFileResult(response, false, HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+			return;
 		}
 		
 		ActionLogUtil.insert(request, "删除当前网站内存储的文件："+fileName);
