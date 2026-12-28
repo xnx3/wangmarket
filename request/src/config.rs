@@ -8,6 +8,7 @@ pub struct Config {
     pub port: u16,
     pub admin: Option<Authority>,
     pub retention: u32,
+    pub origin: Option<String>,
 }
 
 impl Config {
@@ -21,6 +22,7 @@ impl Config {
             port: 80,
             admin: None,
             retention: 30,
+            origin: None,
         };
         for line in input.lines().map(str::trim) {
             if line.starts_with(['#', '!']) || line.is_empty() {
@@ -54,6 +56,10 @@ impl Config {
                         })
                         .ok_or_else(|| bad("应为主机:端口"))?;
                     config.admin = Some(target);
+                }
+                // 仅开启第三方存储附件副本时使用，由站点表统一校验地址与域名冲突。
+                "fileupload.origin-url" => {
+                    config.origin = (!value.is_empty()).then(|| value.to_owned());
                 }
                 "logs.retention.days" => {
                     config.retention = value.parse().unwrap_or_else(|_| {

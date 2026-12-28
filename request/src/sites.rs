@@ -59,6 +59,8 @@ pub struct System {
     pub admin: Option<String>,
     pub attachments: Option<String>,
     pub origin: Option<String>,
+    /// Java 只同步存储模式。附件副本启用时，历史页面地址由公网机配置决定。
+    pub keep_local_copy: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -122,10 +124,13 @@ impl Registry {
                 .parse::<hyper::Uri>()
                 .map_err(|_| invalid("云存储地址无效"))?;
             let host = uri.host().ok_or_else(|| invalid("云存储地址缺少主机名"))?;
+            let host = host.trim_end_matches('.').to_ascii_lowercase();
             if !matches!(uri.scheme_str(), Some("http" | "https"))
                 || uri.query().is_some()
                 || base.contains('@')
-                || domains.contains_key(&host.to_ascii_lowercase())
+                || domains.contains_key(&host)
+                || system.attachments.as_ref() == Some(&host)
+                || system.admin.as_ref() == Some(&host)
             {
                 return Err(invalid("请配置独立的 HTTP 或 HTTPS 云存储公开地址"));
             }
@@ -166,13 +171,18 @@ pub struct Sites {
     path: PathBuf,
     registry: RwLock<Registry>,
     update: Mutex<()>,
+    configured_origin: Option<String>,
 }
 
 impl Sites {
-    pub fn load(path: PathBuf) -> io::Result<Self> {
+    pub fn load(path: PathBuf, configured_origin: Option<String>) -> io::Result<Self> {
         let registry = match File::open(&path) {
             Ok(file) => {
-                let snapshot: Snapshot = serde_json::from_reader(BufReader::new(file))?;
+                let mut snapshot: Snapshot = serde_json::from_reader(BufReader::new(file))?;
+                // 重启时重新应用本机配置，清空配置也必须撤销此前的地址。
+                if snapshot.system.keep_local_copy {
+                    snapshot.system.origin = configured_origin.clone();
+                }
                 Registry {
                     system: snapshot.system,
                     ..Registry::default()
@@ -186,6 +196,7 @@ impl Sites {
             path,
             registry: RwLock::new(registry),
             update: Mutex::new(()),
+            configured_origin,
         })
     }
 
@@ -251,7 +262,10 @@ impl Sites {
         self.save(next)
     }
 
-    pub fn system(&self, system: System) -> io::Result<()> {
+    pub fn system(&self, mut system: System) -> io::Result<()> {
+        if system.keep_local_copy {
+            system.origin = self.configured_origin.clone();
+        }
         let _update = self.update.lock().unwrap();
         let sites = self.registry.read().unwrap().sites.clone();
         self.save(Registry::build(system, sites, false)?)
@@ -336,7 +350,7 @@ mod tests {
     fn merge_keeps_published_state_and_rejects_conflicts_atomically() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("sites.json");
-        let sites = Sites::load(path.clone())?;
+        let sites = Sites::load(path.clone(), None)?;
         let mut first = record(1, "One.example.");
         first.full_site_published = true;
         sites.apply(vec![first, record(2, "two.example")], false)?;
@@ -355,12 +369,12 @@ mod tests {
                 ..Default::default()
             })
             .is_err());
-        let restored = Sites::load(path.clone())?;
+        let restored = Sites::load(path.clone(), None)?;
         assert_eq!(restored.ids(), vec![1, 2]);
         assert!(restored.lookup("new.example").unwrap().full_site_published);
         restored.delete(1)?;
         restored.delete(1)?;
-        assert_eq!(Sites::load(path)?.ids(), vec![2]);
+        assert_eq!(Sites::load(path, None)?.ids(), vec![2]);
         Ok(())
     }
 
@@ -368,7 +382,7 @@ mod tests {
     fn import_keeps_lowest_id_across_batches_and_preserves_other_bindings() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("sites.json");
-        let sites = Sites::load(path.clone())?;
+        let sites = Sites::load(path.clone(), None)?;
         let mut late = record(220, "Same.Test.");
         late.domains.push("other.test".into());
         late.full_site_published = true;
@@ -384,7 +398,7 @@ mod tests {
         )?;
         sites.apply(vec![late], true)?;
         assert!(old.domains.contains(&"same.test".to_string()));
-        let restored = Sites::load(path)?;
+        let restored = Sites::load(path, None)?;
         assert_eq!(restored.lookup("same.test").unwrap().id, 219);
         assert!(restored.by_id(221).unwrap().domains.is_empty());
         let other = restored.lookup("other.test").unwrap();
@@ -408,7 +422,7 @@ mod tests {
     fn failed_write_keeps_live_map() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("state");
-        let sites = Sites::load(path.clone())?;
+        let sites = Sites::load(path.clone(), None)?;
         sites.apply(vec![record(5, "old.example")], false)?;
         fs::remove_file(&path)?;
         fs::create_dir(&path)?;
