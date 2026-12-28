@@ -424,6 +424,40 @@ mod tests {
     }
 
     #[test]
+    fn cloud_origin_defaults_only_protocol_relative_urls_to_http() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("sites.json");
+        let sites = Sites::load(path.clone(), None)?;
+        let cloud = |url: &str| System {
+            origin: Some(url.into()),
+            ..Default::default()
+        };
+
+        // 首次升级时先同步系统入口，再分批导入站点。重启后还应保留端口和路径。
+        sites.system(cloud("//cdn.example:8081/old/"))?;
+        sites.apply(vec![record(42, "www.example")], true)?;
+        let restored = Sites::load(path, None)?;
+        assert_eq!(
+            restored.origin(42).as_deref(),
+            Some("http://cdn.example:8081/old/")
+        );
+        for url in ["http://cdn.example/", "https://cdn.example:8443/files/"] {
+            restored.system(cloud(url))?;
+            assert_eq!(restored.origin(42).as_deref(), Some(url));
+        }
+
+        // 补协议后仍需验证主机名并阻止回源指向站点自身，失败时保留上次配置。
+        for invalid in ["//", "/old/", "//www.example/"] {
+            assert!(restored.system(cloud(invalid)).is_err());
+        }
+        assert_eq!(
+            restored.origin(42).as_deref(),
+            Some("https://cdn.example:8443/files/")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn failed_write_keeps_live_map() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("state");
