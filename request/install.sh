@@ -56,7 +56,7 @@ done
 
 # 仅在缺少命令时使用系统软件源。安装过程不得从 SSH 标准输入读取后续脚本。
 missing() {
-    for tool in unzip flock setcap ss; do
+    for tool in unzip flock setcap ss setfacl; do
         command -v "$tool" >/dev/null || return 0
     done
     return 1
@@ -64,14 +64,14 @@ missing() {
 if missing; then
     if command -v apt-get >/dev/null; then
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update </dev/null >/dev/null && apt-get install -y --no-install-recommends unzip util-linux libcap2-bin iproute2 </dev/null >/dev/null ||
+        apt-get update </dev/null >/dev/null && apt-get install -y --no-install-recommends unzip util-linux libcap2-bin iproute2 acl </dev/null >/dev/null ||
             fail "安装依赖失败，请检查 apt 软件源"
     elif command -v dnf >/dev/null; then
-        dnf install -y unzip util-linux libcap iproute </dev/null >/dev/null || fail "安装依赖失败，请检查 dnf 软件源"
+        dnf install -y unzip util-linux libcap iproute acl </dev/null >/dev/null || fail "安装依赖失败，请检查 dnf 软件源"
     elif command -v yum >/dev/null; then
-        yum install -y unzip util-linux libcap iproute </dev/null >/dev/null || fail "安装依赖失败，请检查 yum 软件源"
+        yum install -y unzip util-linux libcap iproute acl </dev/null >/dev/null || fail "安装依赖失败，请检查 yum 软件源"
     fi
-    if missing; then fail "请安装 unzip、flock、setcap 和 ss"; fi
+    if missing; then fail "请安装 unzip、flock、setcap、ss 和 setfacl（acl 软件包）"; fi
 fi
 
 # 只创建新的服务及目录，不接管旧文件。并发安装和断线重试均在锁内复查。
@@ -91,6 +91,13 @@ for path in /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/
     [ ! -e "$path" ] || [ -d "$path" ] || fail "$path 必须是目录"
     if [ ! -d "$path" ]; then
         install -d -o "$account" -g "$account" -m 0750 "$path"
+    fi
+    if [ "$path" = /mnt/wangmarket/site ]; then
+        # 首次升级时旧站已经复制完毕。给现有目录补访问权限，并让 Java 或 SSH
+        # 此后创建的站点和子目录继承服务账号的权限，以便按需写入云端历史页面。
+        # 只处理真实目录，按批调用 setfacl，跳过普通文件和指向站外的符号链接。
+        find -P "$path" -type d -exec setfacl -P -m "u:$account:rwx,d:u:$account:rwx" -- {} + ||
+            fail "无法为 $path 设置站点目录权限，请检查文件系统是否支持 ACL"
     fi
     for access in -r -w -x; do
         runuser -u "$account" -- test "$access" "$path" || fail "访问服务账号缺少 $path 的 $access 权限"
