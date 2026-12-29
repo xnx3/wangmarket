@@ -126,3 +126,45 @@ fn size(dir: &File) -> io::Result<u64> {
     }
     Ok(total)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn counts_each_site_once_and_replaces_only_a_complete_day() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("site");
+        fs::create_dir_all(root.join("42/news"))?;
+        fs::create_dir(root.join("3"))?;
+        fs::create_dir(root.join("042"))?;
+        fs::create_dir(root.join("backup"))?;
+        fs::write(root.join("42/index.html"), b"hello")?;
+        File::create(root.join("42/news/movie.mp4"))?.set_len(5_000_000_000)?;
+        symlink(root.join("42"), root.join("9"))?;
+        symlink(root.join("42/index.html"), root.join("42/news/link"))?;
+        symlink(&root, root.join("42/news/back"))?;
+        let root = File::open(root)?;
+        let output = path(&temp.path().join("sites.json"));
+        collect(&root, &output, "2026-12-29")?;
+        let previous = fs::read(&output)?;
+        let report: serde_json::Value = serde_json::from_slice(&previous)?;
+        assert_eq!(
+            report,
+            serde_json::json!({
+                "date":"2026-12-29",
+                "sites":[{"siteId":3,"bytes":0},{"siteId":42,"bytes":5_000_000_005u64}]
+            })
+        );
+        // 模拟扫描根目录不可用，失败不能把昨日完整结果覆盖为空文件。
+        assert!(collect(&File::open(&output)?, &output, "2026-12-30").is_err());
+        assert_eq!(fs::read(&output)?, previous);
+        collect(&root, &output, "2026-12-30")?;
+        let updated: Snapshot = serde_json::from_slice(&fs::read(output)?)?;
+        assert_eq!(updated.date, "2026-12-30");
+        assert_eq!(updated.sites.len(), 2);
+        Ok(())
+    }
+}
