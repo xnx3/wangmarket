@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -646,12 +647,19 @@ public final class SeparatedSitePublisher {
 	/** 提供给同一 SSH 会话内的发布操作和模板库插件，统一处理超时和错误信息。 */
 	public static String run(Session session, String command, String step, byte[] input)
 			throws JSchException, IOException, InterruptedException {
+		// 安装和发布命令只需要简短状态，继续使用原有输出上限。
+		ByteArrayOutputStream output = commandOutput();
+		run(session, command, step, input, output);
+		return output.toString("UTF-8").trim();
+	}
+
+	/** 大批量站点统计直接写入调用方提供的文件流，避免把 JSON 截断成 4 KiB 或堆积在堆内存里。 */
+	public static void run(Session session, String command, String step, byte[] input, OutputStream output)
+			throws JSchException, IOException, InterruptedException {
 		ChannelExec channel = (ChannelExec) session.openChannel("exec");
 		try {
-			// 安装检查通过标准输出返回服务状态。两种输出均限制大小，防止远程命令大量输出。
-			ByteArrayOutputStream output = commandOutput();
 			ByteArrayOutputStream error = commandOutput();
-			channel.setOutputStream(output);
+			channel.setOutputStream(output, true);
 			channel.setErrStream(error);
 			channel.setCommand(command);
 			if (input != null) {
@@ -670,7 +678,6 @@ public final class SeparatedSitePublisher {
 				throw new IOException(step + "失败，SSH 退出状态 " + channel.getExitStatus()
 						+ (detail.isEmpty() ? "" : "：" + detail));
 			}
-			return output.toString("UTF-8").trim();
 		} finally {
 			channel.disconnect();
 		}
