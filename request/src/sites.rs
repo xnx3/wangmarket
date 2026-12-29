@@ -12,6 +12,9 @@ pub struct Site {
     pub id: u32,
     pub domains: Vec<String>,
     pub frozen: bool,
+    /// 按余额暂停访问与人工冻结相互独立。此前保存的站点及未安装计费插件的站点默认为正常。
+    #[serde(default)]
+    pub arrears: bool,
     pub expires_at: u64,
     /// 只在整站发布成功后置位。常规同步省略此字段，合并时保留已有状态。
     #[serde(default)]
@@ -234,7 +237,7 @@ impl Sites {
     pub fn origin(&self, id: u32) -> Option<String> {
         let map = self.registry.read().unwrap();
         let site = map.sites.get(&id)?;
-        if site.full_site_published || site.frozen {
+        if site.full_site_published || site.frozen || site.arrears {
             return None;
         }
         map.system.origin.clone()
@@ -346,6 +349,7 @@ mod tests {
             id,
             domains: vec![host.into()],
             frozen: false,
+            arrears: false,
             expires_at: 0,
             full_site_published: false,
         }

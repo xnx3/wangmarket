@@ -246,6 +246,10 @@ impl Web {
         if site.expires_at != 0 && site.expires_at <= now {
             return message(StatusCode::FORBIDDEN, "网站已到期", head);
         }
+        // 网站域名和独立附件域名共用这个入口。先判断再读文件，欠费响应不产生计费流量。
+        if site.arrears {
+            return message(StatusCode::FORBIDDEN, "网站已欠费，暂停访问", head);
+        }
         if !head && request.method() != Method::GET {
             let mut response = message(StatusCode::METHOD_NOT_ALLOWED, "请求方法不支持", head);
             response
