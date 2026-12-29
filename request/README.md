@@ -1,6 +1,6 @@
 # site-request 公网访问服务
 
-此目录是独立的 Rust 工程。程序根据 HTTP 请求的域名，在内存中找到站点并检查冻结和到期状态。自动二级域名、主域名及附加域名共同访问 `/mnt/wangmarket/site/<site.id>/`。访问程序提供首页、静态文件、HEAD 和单段断点续传。
+此目录是独立的 Rust 工程。程序根据 HTTP 请求的域名，在内存中找到站点并检查冻结、到期和欠费状态。自动二级域名、主域名及附加域名共同访问 `/mnt/wangmarket/site/<site.id>/`。访问程序提供首页、静态文件、HEAD 和单段断点续传。
 
 ## 构建与测试
 
@@ -22,11 +22,20 @@
 | 命令 | 输入 | 用途 |
 | --- | --- | --- |
 | `site system` | `{"admin":"admin.example.com","attachments":"files.example.com"}` | 更新系统入口 |
-| `site sync` | `{"id":42,"domains":["example.com","www.example.com"],"frozen":false,"expires_at":0}` | 同步一个站点，空域名数组解除全部映射 |
+| `site sync` | `{"id":42,"domains":["example.com","www.example.com"],"frozen":false,"expires_at":0,"arrears":false}` | 同步一个站点，空域名数组解除全部映射，欠费标记省略时为 false |
 | `site import` | 站点记录 JSON 数组 | 按编号合并，同步后保留各站已发布标记 |
+| `site arrears` | `[[42,true],[57,false]]` | 批量设置已有站点的欠费状态，true 表示暂停网站和附件访问，false 解除欠费限制 |
 | `site delete` | `{"id":42}` | 删除站点及域名映射，访问流量自然过期 |
 
 环境变量 `WANGMARKET_SEO_WEB_ROOT`、`WANGMARKET_SEO_STATE`、`WANGMARKET_SEO_LOGS`、`WANGMARKET_SEO_SOCKET` 和 `WANGMARKET_SEO_LISTEN` 可用于本机联测。事先创建日志目录，将日志、状态文件和管理套接字放在站点目录之外。
+
+## 网站空间
+
+每天按网站服务器本地时间凌晨 1 点，在独立线程中遍历 `/mnt/wangmarket/site/<site.id>/`。汇总普通文件的逻辑字节数，跳过符号链接，空目录记为 0，冻结、到期及欠费站点照常统计。当天凌晨 1 点以后启动时会补做当天缺少的统计。
+
+运行 `/mnt/wangmarket/site-request storage list` 直接读取最近一次完整结果 `/mnt/wangmarket/data/storage.json`，查询时无需扫描目录。示例输出为 `{"date":"2026-05-03","sites":[{"siteId":42,"bytes":15360}]}`。首次采集完成前命令返回错误，采集失败时保留上一份完整文件，30 分钟后重试。
+
+`date` 是采集日。资源统计插件在 5 月 3 日凌晨 4 点使用 5 月 3 日的空间快照和 5 月 2 日的流量结算 5 月 2 日费用。分离部署时，后台的 SSH 账号还需要通过 SFTP 读取快照。
 
 ## 流量与访问明细
 
