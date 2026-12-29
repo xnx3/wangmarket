@@ -207,8 +207,9 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
         assert!(reply.ends_with("网站已欠费，暂停访问"));
     }
     assert_eq!(traffic(&[])?, expected);
+    // 批量支付通知含有已删除的编号时，其余站点仍正常解限。
+    update("arrears", json!([[42, false], [99, true]]))?;
     record["arrears"] = json!(false);
-    update("sync", record.clone())?;
 
     // 查询参数仅影响目录跳转的 Location。选站和读取文件仍依据已登记域名及路径。
     let redirect = request("example.com", "/fileupload?preview=1", "")?;

@@ -42,6 +42,8 @@ enum Command {
     Delete { site: SiteId },
     Sync { site: Site },
     Import { sites: Vec<Site> },
+    // 每行仅有站点编号和最新欠费标记，批量扣费不会覆盖并发修改的域名、冻结及有效期。
+    Arrears { changes: Vec<(u32, bool)> },
     Traffic { date: Option<String> },
 }
 
@@ -67,7 +69,7 @@ fn main() {
             send_command(Command::Traffic { date: args.first().cloned() })
         }
         _ => Err(io::Error::other(
-            "用法：site-request serve | site system | site delete | site sync | site import | traffic list [YYYY-MM-DD] | storage list",
+            "用法：site-request serve | site system | site delete | site sync | site import | site arrears | traffic list [YYYY-MM-DD] | storage list",
         )),
     };
     if let Err(error) = result {
@@ -98,6 +100,9 @@ fn manage(operation: &str) -> io::Result<()> {
         },
         "import" => Command::Import {
             sites: serde_json::from_slice(&input)?,
+        },
+        "arrears" => Command::Arrears {
+            changes: serde_json::from_slice(&input)?,
         },
         _ => return Err(io::Error::other("未知的站点管理命令")),
     };
@@ -286,6 +291,18 @@ async fn handle_control(
             Command::Delete { site } => sites.delete(site.id)?,
             Command::Sync { site } => sites.apply(vec![site], false)?,
             Command::Import { sites: records } => sites.apply(records, true)?,
+            Command::Arrears { changes } => {
+                // 控制命令串行处理。忽略已经删除的站点，一次性持久化本批所有变化。
+                let mut records = Vec::new();
+                for (id, arrears) in changes {
+                    if let Some(site) = sites.by_id(id) {
+                        let mut site = (*site).clone();
+                        site.arrears = arrears;
+                        records.push(site);
+                    }
+                }
+                sites.apply(records, false)?;
+            }
             Command::Traffic { date } => {
                 return traffic
                     .list(date.as_deref(), sites.ids())
