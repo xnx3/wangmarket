@@ -2,6 +2,7 @@ mod access;
 mod config;
 mod origin;
 mod sites;
+mod storage;
 mod traffic;
 mod web;
 
@@ -58,11 +59,15 @@ fn main() {
             .build()
             .and_then(|runtime| runtime.block_on(serve())),
         [group, operation] if group == "site" => manage(operation),
+        [group, operation] if group == "storage" && operation == "list" => {
+            let path = storage::path(&setting("WANGMARKET_SEO_STATE", "/mnt/wangmarket/data/sites.json"));
+            File::open(path).and_then(|mut file| io::copy(&mut file, &mut io::stdout()).map(|_| ()))
+        }
         [group, operation, args @ ..] if group == "traffic" && operation == "list" && args.len() <= 1 => {
             send_command(Command::Traffic { date: args.first().cloned() })
         }
         _ => Err(io::Error::other(
-            "用法：site-request serve | site system | site delete | site sync | site import | traffic list [YYYY-MM-DD]",
+            "用法：site-request serve | site system | site delete | site sync | site import | traffic list [YYYY-MM-DD] | storage list",
         )),
     };
     if let Err(error) = result {
@@ -162,6 +167,7 @@ async fn serve() -> io::Result<()> {
         }
     }
     let (control, _instance_lock) = bind_control(&socket_path)?;
+    let storage_path = storage::path(&state_path);
     let sites = Arc::new(Sites::load(state_path, config.origin)?);
     let web = Arc::new(web::Web {
         origin: origin::Origin::new()?,
@@ -177,6 +183,7 @@ async fn serve() -> io::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = TcpListener::bind(&address).await?;
+    storage::start(web.root.try_clone()?, storage_path)?;
     eprintln!("网站访问服务已启动：{address}");
     let connections = Arc::new(Semaphore::new(4096));
     tokio::spawn(control_loop(

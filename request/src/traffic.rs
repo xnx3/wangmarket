@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
-    site_id: u32,
-    bytes: u64,
+    pub site_id: u32,
+    pub bytes: u64,
 }
 
 /// 只存本次运行的站点日累计值。日期和日志使用相同的请求开始时间。
