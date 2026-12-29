@@ -23,6 +23,40 @@ public class SeoDomainBindingTest {
 	private final SeoDomainBinding binding = new SeoDomainBinding(null, null);
 
 	@Test
+	public void readsOverdrawnAccountsOnceForAllSitesAndSeparatelyOnSinglePublish() {
+		Site first = new Site();
+		first.setId(7);
+		Site second = new Site();
+		second.setId(8);
+		second.setState(Site.STATE_FREEZE);
+		assertFalse(binding.siteRecord(first, "", "", Collections.emptyList()).has("arrears"));
+		java.util.List<Integer> calls = new java.util.ArrayList<>();
+		binding.arrears = id -> {
+			calls.add(id);
+			return Collections.singleton(7);
+		};
+		BaseVO result = binding.syncAll(Arrays.asList(first, second), Collections.emptyMap(), "", (cmd, step, bytes) -> {
+			net.sf.json.JSONArray batch = net.sf.json.JSONArray.fromObject(new String(bytes, StandardCharsets.UTF_8));
+			assertTrue(batch.getJSONObject(0).getBoolean("arrears"));
+			assertFalse(batch.getJSONObject(1).getBoolean("arrears"));
+			assertTrue(batch.getJSONObject(1).getBoolean("frozen"));
+		});
+		assertEquals(BaseVO.SUCCESS, result.getResult());
+		assertEquals(Collections.singletonList(null), calls);
+		assertTrue(binding.siteRecord(first, "", "", Collections.emptyList()).getBoolean("arrears"));
+		assertEquals(Arrays.asList(null, 7), calls);
+
+		binding.arrears = id -> { throw new IllegalStateException("余额查询失败"); };
+		try {
+			binding.syncAll(Arrays.asList(first, second), Collections.emptyMap(), "",
+					(cmd, step, bytes) -> fail("余额查询异常不得发送解除欠费的记录"));
+			fail("应向启动流程报告失败");
+		} catch (IllegalStateException expected) {
+			assertEquals("余额查询失败", expected.getMessage());
+		}
+	}
+
+	@Test
 	public void historicalDuplicatesStayExcludedUntilTheNextSuccessfulFullSync() {
 		Site first = new Site();
 		first.setId(219);
@@ -152,6 +186,7 @@ public class SeoDomainBindingTest {
 					JSONObject record = batch.getJSONObject(i);
 					ids.add(record.getInt("id"));
 					record.put("full_site_published", false);
+					record.put("arrears", false);
 				}
 				String wire = "{\"operation\":\"import\",\"sites\":" + batch + "}";
 				assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= limit);
