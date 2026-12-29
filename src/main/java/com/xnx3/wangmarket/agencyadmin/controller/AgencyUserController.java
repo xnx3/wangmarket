@@ -7,6 +7,7 @@ import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.apache.shiro.crypto.hash.Md5Hash;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -68,6 +69,15 @@ public class AgencyUserController extends BaseController {
 	private TransactionalService transactionalService;
 	@Resource
 	private ApiService apiService;
+
+	/** 计费插件启用时提供代理资金流水页面。返回 null 时使用主程序的站币流水。 */
+	@FunctionalInterface
+	public interface FundsLog {
+		String showIfEnabled(HttpServletRequest request, Model model);
+	}
+
+	@Autowired(required = false)
+	private FundsLog fundsLog;
 	
 	
 	/**
@@ -565,29 +575,38 @@ public class AgencyUserController extends BaseController {
 	}
 	
 	/**
-	 * 资金变动日志
-	 * @throws LogException 
+	 * 资金变动日志。菜单、收藏的旧地址及分页请求都按当前计费方式选择同一本账。
 	 */
 	@RequiresPermissions("agencySiteSizeLogList")
 	@RequestMapping("siteSizeLogList${url.suffix}")
 	public String siteSizeLogList(HttpServletRequest request, Model model){
-		//当前10位时间戳
-		String query = "userid="+getUserId();
-		
-		//当前第几页
-		int currentPage = Lang.stringToInt(request.getParameter("currentPage"), 1);
-		//得到当前页面的列表数据
-		LogListVO vo = LogUtil.list(query, 15, currentPage);
-		if(vo.getResult() - LogListVO.FAILURE == 0) {
-			return error(model, vo.getInfo());
+		Agency agency = getMyAgency();
+		if (agency == null || agency.getId() == null || agency.getId() <= 0
+				|| !Integer.valueOf(getUserId()).equals(agency.getUserid())) {
+			return error(model, "代理信息已变更，请重新登录");
 		}
-		
-		//设置分页，出现得上几页、下几页跳转按钮的个数
-		vo.getPage().setListNumber(2);
-		
+		if (fundsLog != null) {
+			String view = fundsLog.showIfEnabled(request, model);
+			if (view != null) {
+				return view;
+			}
+		}
+
+		// 上下级转账会分别入账，只查当前登录代理自己的站币流水。
+		Sql sql = new Sql(request);
+		sql.appendWhere("agency_id = " + agency.getId() + " AND userid = " + getUserId());
+		int count = sqlService.count("site_size_change", sql.getWhere());
+		// 分页组件从本次请求取得路径和 currentPage，生成页码链接及对应的 LIMIT。
+		Page page = new Page(count, 15, request);
+		page.setListNumber(2);
+		sql.setSelectFromAndPage("SELECT * FROM site_size_change", page);
+		// 同一秒可能有多笔转账，按主键确定先后，避免相邻页重复或漏行。
+		sql.setOrderBy("addtime DESC, id DESC");
+		List<SiteSizeChange> list = sqlService.findBySql(sql, SiteSizeChange.class);
+
 		ActionLogUtil.insert(request, "查看资金变动日志");
-		model.addAttribute("list", vo.getJsonArray());
-		model.addAttribute("page", vo.getPage());
+		model.addAttribute("list", list);
+		model.addAttribute("page", page);
 		return "agency/siteSizeLogList";
 	}
 	
