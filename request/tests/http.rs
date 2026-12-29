@@ -194,6 +194,22 @@ fn serves_all_domains_and_recovers_committed_state() -> io::Result<()> {
     assert_eq!(traffic(&[&date])?, expected);
     assert_eq!(traffic(&[])?, expected);
 
+    // 欠费后包括附件独立入口、分段与预览请求都走同一个拒绝路径。充值后恢复原有映射。
+    record["arrears"] = json!(true);
+    update("sync", record.clone())?;
+    for (host, path) in [
+        ("example.com", "/?preview=1"),
+        ("www.example.com", "/fileupload/photo.png"),
+        ("cdn.example.com", "/site/42/fileupload/photo.png"),
+    ] {
+        let reply = request(host, path, "Range: bytes=0-1\r\n")?;
+        assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+        assert!(reply.ends_with("网站已欠费，暂停访问"));
+    }
+    assert_eq!(traffic(&[])?, expected);
+    record["arrears"] = json!(false);
+    update("sync", record.clone())?;
+
     // 查询参数仅影响目录跳转的 Location。选站和读取文件仍依据已登记域名及路径。
     let redirect = request("example.com", "/fileupload?preview=1", "")?;
     assert!(redirect.starts_with("HTTP/1.1 301"));
