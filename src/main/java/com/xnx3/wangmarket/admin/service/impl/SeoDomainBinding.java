@@ -19,6 +19,7 @@ import java.util.logging.Logger;
 
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.HtmlUtils;
 
@@ -45,6 +46,15 @@ public class SeoDomainBinding {
 
 	private final SqlService sqlService;
 	private final JdbcTemplate jdbcTemplate;
+
+	/** 由资源统计插件提供。全量同步传 null，一次查询全部欠费编号，单站更新只查对应账号。 */
+	@FunctionalInterface
+	public interface Arrears {
+		Set<Integer> findOverdrawn(Integer siteId);
+	}
+
+	@Autowired(required = false)
+	Arrears arrears;
 
 	// 只保留上次全量同步中每个站点被跳过的域名。预览和日常状态同步共用同一份结果。
 	private volatile Map<Integer, Set<String>> skippedDomains = Collections.emptyMap();
@@ -94,7 +104,7 @@ public class SeoDomainBinding {
 		}
 	}
 
-	public BaseVO sync(Site site, String domain, boolean published) {
+	public synchronized BaseVO sync(Site site, String domain, boolean published) {
 		try {
 			JSONObject record = siteRecord(site, domain, SystemUtil.get("AUTO_ASSIGN_DOMAIN"), aliases(site.getId()));
 			if (published) {
@@ -208,8 +218,10 @@ public class SeoDomainBinding {
 	}
 
 	/** 先按编号分配规范化后的域名再分批。保留数据库原值，空域名站点仍需同步冻结和到期状态。 */
-	private static List<String> records(List<Site> sites, Map<Integer, List<String>> aliases, String assigned,
+	private List<String> records(List<Site> sites, Map<Integer, List<String>> aliases, String assigned,
 			Map<Integer, Set<String>> skipped) {
+		// 查询失败时向上传递异常，禁止把一次读库故障当成所有账号都已结清。
+		Set<Integer> overdrawn = arrears == null ? Collections.emptySet() : arrears.findOverdrawn(null);
 		List<Site> ordered = new ArrayList<>(sites);
 		ordered.sort(Comparator.comparingInt(Site::getId));
 		Map<String, Integer> owners = new HashMap<>();
@@ -227,13 +239,27 @@ public class SeoDomainBinding {
 				LOGGER.warning("域名 " + name + " 重复，保留站点 " + owner + "，跳过站点 " + id + " 的该域名");
 				return true;
 			});
-			output.add(siteRecord(site, names).toString());
+			output.add(siteRecord(site, names, overdrawn).toString());
 		}
 		return output;
 	}
 
 	public synchronized BaseVO syncAll() {
 		return syncAll(readSites(), allAliases(), SystemUtil.get("AUTO_ASSIGN_DOMAIN"), SeoDomainBinding::execute);
+	}
+
+	/** 扣费或充值提交后读取最新余额。多个站点一起导入，避免每个站点都建立 SSH 连接、重写站点表。 */
+	public synchronized BaseVO syncBalances(Set<Integer> changed) {
+		if (changed.isEmpty() || arrears == null) {
+			return BaseVO.success();
+		}
+		Set<Integer> overdrawn = arrears.findOverdrawn(changed.size() == 1 ? changed.iterator().next() : null);
+		// 只发 [编号, 状态]。每条最多 19 字节，十万条也在现有 8 MiB 管理命令限制之内。
+		java.util.StringJoiner rows = new java.util.StringJoiner(",", "[", "]");
+		for (Integer id : changed) {
+			rows.add("[" + id + "," + overdrawn.contains(id) + "]");
+		}
+		return send("arrears", rows.toString(), "同步网站欠费状态", SeoDomainBinding::execute);
 	}
 
 	BaseVO syncAll(List<Site> sites, Map<Integer, List<String>> aliases, String assigned, RemoteCommand remote) {
@@ -258,7 +284,8 @@ public class SeoDomainBinding {
 	/** 以 Rust 序列化到控制套接字的实际字节数分批，计入外层命令和 serde 补全的缺省字段。 */
 	static BaseVO importSites(List<String> records, int limit, RemoteCommand remote) {
 		final int envelope = "{\"operation\":\"import\",\"sites\":[]}".getBytes(StandardCharsets.UTF_8).length;
-		final int defaults = ",\"full_site_published\":false".getBytes(StandardCharsets.UTF_8).length;
+		// 未安装计费插件时省略 arrears，Rust 在写入控制套接字前会补默认值。
+		final int defaults = ",\"full_site_published\":false,\"arrears\":false".getBytes(StandardCharsets.UTF_8).length;
 		StringBuilder batch = new StringBuilder();
 		int used = envelope;
 		for (String record : records) {
@@ -315,14 +342,17 @@ public class SeoDomainBinding {
 	JSONObject siteRecord(Site site, String domain, String assigned, List<String> aliases) {
 		Set<String> names = DomainUtil.domains(domain, site.getDomain(), assigned, aliases);
 		removeSkippedDomains(site.getId(), names);
-		return siteRecord(site, names);
+		return siteRecord(site, names, arrears == null ? Collections.emptySet() : arrears.findOverdrawn(site.getId()));
 	}
 
-	private static JSONObject siteRecord(Site site, Set<String> names) {
+	private JSONObject siteRecord(Site site, Set<String> names, Set<Integer> overdrawn) {
 		JSONObject payload = new JSONObject();
 		payload.put("id", site.getId());
 		payload.put("domains", JSONArray.fromObject(names));
 		payload.put("frozen", Site.STATE_FREEZE.equals(site.getState()));
+		if (arrears != null) {
+			payload.put("arrears", overdrawn.contains(site.getId()));
+		}
 		payload.put("expires_at", site.getExpiretime() == null ? 0 : Math.max(0, site.getExpiretime()));
 		return payload;
 	}
