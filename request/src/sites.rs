@@ -59,6 +59,9 @@ pub fn normalize_domain(domain: &str) -> Option<String> {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct System {
+    /// ? Java ?????????????????????? HTTP ???
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub https: bool,
     pub admin: Option<String>,
     pub attachments: Option<String>,
     pub origin: Option<String>,
@@ -241,6 +244,20 @@ impl Sites {
             return None;
         }
         map.system.origin.clone()
+    }
+
+    pub fn system_settings(&self) -> System {
+        self.registry.read().unwrap().system.clone()
+    }
+
+    /// ?????????????????????????????????
+    pub fn owns(&self, domain: &str, id: u32) -> bool {
+        let map = self.registry.read().unwrap();
+        if id == 0 {
+            return map.system.admin.as_deref() == Some(domain)
+                || map.system.attachments.as_deref() == Some(domain);
+        }
+        map.domains.get(domain).is_some_and(|site| site.id == id)
     }
 
     pub fn by_id(&self, id: u32) -> Option<Arc<Site>> {
