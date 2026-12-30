@@ -21,7 +21,6 @@ import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.web.util.HtmlUtils;
 
@@ -58,8 +57,14 @@ public class SeoDomainBinding {
 	@Autowired(required = false)
 	Arrears arrears;
 
-	@Value("${https.enabled:false}")
-	private boolean https;
+	/** 独立 SSL管理插件提供开关。卸载插件后即使保留原配置，也应释放公网 HTTPS 端口。 */
+	@FunctionalInterface
+	public interface Https {
+		boolean enabled();
+	}
+
+	@Autowired(required = false)
+	Https https;
 
 	@Autowired
 	private ApplicationEventPublisher events;
@@ -167,8 +172,12 @@ public class SeoDomainBinding {
 		return host.toLowerCase(java.util.Locale.ROOT).replaceFirst("\\.$", "");
 	}
 
-	static JSONObject systemRecord(String master, String storage, boolean local, boolean keepCopy) {
+	JSONObject systemRecord(String master, String storage, boolean local, boolean keepCopy) {
 		JSONObject data = new JSONObject();
+		// 访问端整体替换系统快照，省略开关即恢复默认关闭。
+		if (https != null && https.enabled()) {
+			data.put("https", true);
+		}
 		String admin = host(master);
 		if (!admin.isEmpty()) {
 			data.put("admin", admin);
@@ -210,10 +219,6 @@ public class SeoDomainBinding {
 			AttachmentFileUpload.install();
 		}
 		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), url, local, keepCopy);
-		// 关闭时沿用旧版系统报文。Rust 整体替换系统快照，省略开关即恢复默认关闭。
-		if (https) {
-			data.put("https", true);
-		}
 		return notifyDomains(send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute), null);
 	}
 
