@@ -251,6 +251,12 @@
 	    	  <systemPath>${project.basedir}/src/main/webapp/WEB-INF/lib/wm-3.29.jar</systemPath>  
 	    </dependency>
 	    <!-- 核心 JAR 与 WAR 共用 src/test 下的回归测试。 -->
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<version>2.2.220</version>
+			<scope>test</scope>
+		</dependency>
 	    <dependency>
 	        <groupId>junit</groupId>
 	        <artifactId>junit</artifactId>
