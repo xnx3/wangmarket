@@ -1,5 +1,7 @@
 """在隔离环境中运行 python3 tests/https.py /path/to/site-request，自动生成短期测试证书。"""
 import http.client
+import http.server
+import threading
 import json
 import os
 from pathlib import Path
@@ -69,8 +71,18 @@ def stop(service):
     service.wait(timeout=10)
 
 
+class Admin(http.server.BaseHTTPRequestHandler):
+    """通过响应确认后台实际收到了代理请求、原 Host 和外部协议。"""
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write((self.headers["X-Forwarded-Proto"] + "://" + self.headers["Host"]).encode())
+
+
 def test():
-    backend = port()
+    admin = http.server.HTTPServer(("127.0.0.1", 0), Admin)
+    threading.Thread(target=admin.serve_forever, daemon=True).start()
+    backend = admin.server_port
     (root / "config").write_text(f"server.admin.domain=127.0.0.1:{backend}\n")
     (root / "logs").mkdir()
     (root / "site/42").mkdir(parents=True)
@@ -95,7 +107,8 @@ def test():
         assert status()
         assert request(site)[0] == 200
         command("ssl", **issue("admin.test"))
-        assert request("admin.test")[0] != 301
+        assert request("admin.test")[2] == b"http://admin.test"
+        assert request("admin.test", secure=True)[2] == b"https://admin.test"
         command("ssl", **issue("cdn.test"))
         assert request("admin.test")[0] == 301
         assert request("cdn.test", "/site/42/index.html")[0] == 301
@@ -128,9 +141,11 @@ def test():
         assert request(site)[0] == 200
         command("site", "system", **system)
         assert not status()
-        assert request("admin.test")[0] != 301
+        assert request("admin.test")[2] == b"http://admin.test"
     finally:
         stop(service)
+        admin.shutdown()
+        admin.server_close()
 
 
 if __name__ == "__main__":
