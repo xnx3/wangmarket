@@ -58,7 +58,8 @@ public class UEditorActionEnter extends ActionEnter {
                 // UEditor 1.5 通过 FileUpload 保存附件，文件根目录与编辑器配置目录可以不同。
                 String path = storagePath(url, editorUpload.getDomain());
                 String localRoot = ((LocalStorage) editorUpload.getStorage()).getLocalFilePath();
-                return SeparatedSitePublisher.syncUploadedNewsAttachment(site.getId(), path, url, localRoot, attachment);
+                String result = SeparatedSitePublisher.syncUploadedNewsAttachment(site.getId(), path, url, localRoot, attachment);
+                return EditorAttachment.uploaded(site, result);
             });
         }
         // 抓图按每张图片分别同步和返回结果。

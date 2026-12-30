@@ -126,6 +126,7 @@ final class RemoteImageCapture implements Closeable {
                         String root = ((LocalStorage) uploader.getStorage()).getLocalFilePath();
                         try {
                             url = SeparatedSitePublisher.syncUploadedNewsImage(site.getId(), path, url, root);
+                            url = EditorAttachment.uploaded(site, url);
                         } catch (IOException e) {
                             // 只标记本张失败，保留 source 供编辑器匹配同批其他图片。
                             return result.put("state", e.getMessage());
