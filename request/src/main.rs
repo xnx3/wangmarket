@@ -282,7 +282,7 @@ async fn serve_http<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 }
 
 /// 只有系统同步和 Java 的定时状态查询能触发重试。443 失败不影响 HTTP 和站点同步。
-fn configure_tls(
+async fn configure_tls(
     web: &Arc<web::Web>,
     connections: &Arc<Semaphore>,
     task: &mut Option<tokio::task::JoinHandle<()>>,
@@ -298,25 +298,28 @@ fn configure_tls(
     if task.is_some() {
         return;
     }
-    let start = || -> io::Result<_> {
+    let start = async {
         let address =
             env::var("WANGMARKET_SEO_TLS_LISTEN").unwrap_or_else(|_| "0.0.0.0:443".into());
-        let listener = std::net::TcpListener::bind(address)?;
-        listener.set_nonblocking(true)?;
-        let listener = TcpListener::from_std(listener)?;
-        web.certificates.restore()?;
-        let config = rustls::ServerConfig::builder()
+        let listener = TcpListener::bind(address).await?;
+        // 大量站点重启时，证书读盘和解析走阻塞线程池，HTTP 请求可以继续处理。
+        let certificates = web.certificates.clone();
+        tokio::task::spawn_blocking(move || certificates.restore()).await??;
+        let provider = rustls::crypto::ring::default_provider();
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(io::Error::other)?
             .with_no_client_auth()
             .with_cert_resolver(web.certificates.clone());
         let tls = TlsAcceptor::from(Arc::new(config));
-        Ok(tokio::spawn(accept_loop(
+        Ok::<_, io::Error>(tokio::spawn(accept_loop(
             listener,
             web.clone(),
             connections.clone(),
             Some(tls),
         )))
     };
-    match start() {
+    match start.await {
         Ok(handle) => {
             *task = Some(handle);
             web.certificates.listening.store(true, Ordering::Release);
@@ -347,7 +350,7 @@ fn bind_control(path: &Path) -> io::Result<(UnixListener, File)> {
 
 async fn control_loop(listener: UnixListener, web: Arc<web::Web>, connections: Arc<Semaphore>) {
     let mut tls = None;
-    configure_tls(&web, &connections, &mut tls);
+    configure_tls(&web, &connections, &mut tls).await;
     loop {
         match listener.accept().await {
             Ok((mut socket, _)) => {
@@ -427,7 +430,7 @@ async fn handle_control(
     })
     .await??;
     if refresh {
-        configure_tls(web, connections, tls);
+        configure_tls(web, connections, tls).await;
     }
     if status {
         let system = web.sites.system_settings();

@@ -119,6 +119,7 @@ def test():
         assert (root / "ssl" / site).stat().st_mode & 0o777 == 0o600
         stop(service)
         service = start()
+        assert status()
         assert request(site, secure=True)[2] == b"home"
         command("site", "sync", **dict(record, domains=[]))
         assert request(site)[0] == 404
