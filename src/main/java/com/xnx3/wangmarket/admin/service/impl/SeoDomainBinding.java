@@ -21,6 +21,8 @@ import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.web.util.HtmlUtils;
 
 import com.jcraft.jsch.JSchException;
@@ -56,6 +58,28 @@ public class SeoDomainBinding {
 	@Autowired(required = false)
 	Arrears arrears;
 
+	@Value("${https.enabled:false}")
+	private boolean https;
+
+	@Autowired
+	private ApplicationEventPublisher events;
+
+	/** 插件在事务提交后按编号重新读取绑定。空编号表示系统入口或整批域名已变化。 */
+	public static final class DomainsChanged {
+		public final Integer siteId;
+
+		DomainsChanged(Integer siteId) {
+			this.siteId = siteId;
+		}
+	}
+
+	private BaseVO notifyDomains(BaseVO result, Integer siteId) {
+		if (result.getResult() == BaseVO.SUCCESS && events != null) {
+			events.publishEvent(new DomainsChanged(siteId));
+		}
+		return result;
+	}
+
 	// 只保留上次全量同步中每个站点被跳过的域名。预览和日常状态同步共用同一份结果。
 	private volatile Map<Integer, Set<String>> skippedDomains = Collections.emptyMap();
 
@@ -65,11 +89,10 @@ public class SeoDomainBinding {
 	}
 
 	/** 只允许固定的管理子命令，所有来自用户的数据都经标准输入传递。 */
-	private static void execute(String command, String step, byte[] input)
+	private static String execute(String command, String step, byte[] input)
 			throws IOException, JSchException, InterruptedException {
 		if (PublishUtil.getPublishType(null) == PublishUtil.TYPE_SEO) {
-			SeparatedSitePublisher.runRemoteCommand(command, step, input);
-			return;
+			return SeparatedSitePublisher.runRemoteCommand(command, step, input);
 		}
 		Process process = new ProcessBuilder(command.split(" ")).redirectErrorStream(true).start();
 		try {
@@ -83,10 +106,16 @@ public class SeoDomainBinding {
 			if (process.exitValue() != 0) {
 				throw new IOException(step + "失败：" + StreamUtils.copyToString(process.getInputStream(), StandardCharsets.UTF_8));
 			}
+			return StreamUtils.copyToString(process.getInputStream(), StandardCharsets.UTF_8).trim();
 		} finally {
 			process.getInputStream().close();
 			process.destroyForcibly();
 		}
+	}
+
+	/** 对插件只开放固定入口，验证响应、证书和私钥均走标准输入，不出现在命令行中。 */
+	public static String ssl(byte[] input) throws IOException, JSchException, InterruptedException {
+		return execute("/mnt/wangmarket/site-request ssl", "同步 HTTPS", input);
 	}
 
 	/** 普通同步不发送整站标记，只有页面全部发布成功才通知 Rust 关闭该站回源。 */
@@ -110,7 +139,7 @@ public class SeoDomainBinding {
 			if (published) {
 				record.put("full_site_published", true);
 			}
-			return send("sync", record.toString(), "同步站点 " + site.getId(), SeoDomainBinding::execute);
+			return notifyDomains(send("sync", record.toString(), "同步站点 " + site.getId(), SeoDomainBinding::execute), site.getId());
 		} catch (RuntimeException e) {
 			LOGGER.log(Level.WARNING, "读取站点配置失败，站点 " + site.getId(), e);
 			return BaseVO.failure("读取站点配置失败，请查看后台日志");
@@ -121,7 +150,7 @@ public class SeoDomainBinding {
 		synchronized (SeparatedSitePublisher.siteLock(siteId)) {
 			JSONObject payload = new JSONObject();
 			payload.put("id", siteId);
-			return send("delete", payload.toString(), "撤销站点 " + siteId, SeoDomainBinding::execute);
+			return notifyDomains(send("delete", payload.toString(), "撤销站点 " + siteId, SeoDomainBinding::execute), siteId);
 		}
 	}
 
@@ -181,7 +210,11 @@ public class SeoDomainBinding {
 			AttachmentFileUpload.install();
 		}
 		JSONObject data = systemRecord(SystemUtil.get("MASTER_SITE_URL"), url, local, keepCopy);
-		return send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute);
+		// 关闭时沿用旧版系统报文。Rust 整体替换系统快照，省略开关即恢复默认关闭。
+		if (https) {
+			data.put("https", true);
+		}
+		return notifyDomains(send("system", data.toString(), "同步后台和附件入口", SeoDomainBinding::execute), null);
 	}
 
 	public String exportSites() {
@@ -194,7 +227,7 @@ public class SeoDomainBinding {
 	 * 直接加载受 Hibernate 管理的实体会把 getter 补出的默认值写回旧记录。
 	 * 这里构造的对象只用于生成同步数据，不加入持久化会话。
 	 */
-	List<Site> readSites() {
+	public List<Site> readSites() {
 		return jdbcTemplate.query("SELECT id, domain, bind_domain, state, expiretime FROM site", (row, index) -> {
 			Site site = new Site();
 			site.setId(row.getInt("id"));
@@ -207,7 +240,7 @@ public class SeoDomainBinding {
 	}
 
 	/** 启动时批量读取可选插件的附加域名，避免逐站查询。 */
-	private Map<Integer, List<String>> allAliases() {
+	public Map<Integer, List<String>> allAliases() {
 		Map<Integer, List<String>> allAliases = new HashMap<>();
 		if (hasAliasTable()) {
 			jdbcTemplate.query("SELECT siteid, domain FROM " + ALIAS_TABLE, row -> {
@@ -245,7 +278,7 @@ public class SeoDomainBinding {
 	}
 
 	public synchronized BaseVO syncAll() {
-		return syncAll(readSites(), allAliases(), SystemUtil.get("AUTO_ASSIGN_DOMAIN"), SeoDomainBinding::execute);
+		return notifyDomains(syncAll(readSites(), allAliases(), SystemUtil.get("AUTO_ASSIGN_DOMAIN"), SeoDomainBinding::execute), null);
 	}
 
 	/** 扣费或充值提交后读取最新余额。多个站点一起导入，避免每个站点都建立 SSH 连接、重写站点表。 */
