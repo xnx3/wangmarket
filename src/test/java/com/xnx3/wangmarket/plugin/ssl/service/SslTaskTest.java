@@ -189,6 +189,27 @@ public class SslTaskTest {
     }
 
     @Test
+    public void batchesFirstScanAndHandlesNewOwnerBeforeOldOwner() throws Exception {
+        // 1001 条记录覆盖两个完整批次和一个尾批，重复同步不能重置已签发的任务。
+        db.execute("WITH RECURSIVE n(id) AS (SELECT 100 UNION ALL SELECT id+1 FROM n WHERE id<1099) "
+                + "INSERT INTO site SELECT id,'s'||id,'domain'||id||'.test',1,0 FROM n");
+        task.reconcile(null, system, NOW);
+        task.process(store.records(42).get(0), system, server, NOW);
+        task.reconcile(null, system, NOW);
+        assertEquals(1001, store.records(null).size());
+        assertEquals("已部署", store.records(42).get(0).status);
+        db.execute("UPDATE site SET bind_domain=NULL WHERE id=42");
+        db.execute("INSERT INTO site VALUES(43,'b','web.test',1,0)");
+        task.reconcile(43, system, NOW + 1);
+        task.reconcile(42, system, NOW + 1);
+        assertTrue(store.records(42).isEmpty());
+        assertEquals("待申请", store.records(43).get(0).status);
+        task.process(store.records(43).get(0), system, server, NOW + 2);
+        assertEquals(1, orders);
+        assertEquals(2, installs);
+    }
+
+    @Test
     public void rechecksAccountBeforeStartingAnOrder() throws Exception {
         task.reconcile(null, system, NOW);
         SslCertificate item = store.due(NOW).get(0);
