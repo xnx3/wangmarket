@@ -18,9 +18,17 @@ use crate::sites::{normalize_domain, Route, Sites};
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Status,
-    Challenge { domain: String, id: u32, token: String, value: String },
+    Challenge {
+        domain: String,
+        id: u32,
+        token: String,
+        value: String,
+    },
     Install(Bundle),
-    Remove { domain: String, id: u32 },
+    Remove {
+        domain: String,
+        id: u32,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -61,7 +69,10 @@ impl std::fmt::Debug for Certificates {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn check_name(domain: &str) -> io::Result<()> {
@@ -78,8 +89,11 @@ impl Bundle {
             return Err(io::Error::other("证书已过期"));
         }
         let chain = CertificateDer::pem_slice_iter(self.chain.as_bytes())
-            .collect::<Result<Vec<_>, _>>().map_err(io::Error::other)?;
-        let leaf = chain.first().ok_or_else(|| io::Error::other("证书链为空"))?;
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io::Error::other)?;
+        let leaf = chain
+            .first()
+            .ok_or_else(|| io::Error::other("证书链为空"))?;
         let name = ServerName::try_from(self.domain.as_str()).map_err(io::Error::other)?;
         webpki::EndEntityCert::try_from(leaf)
             .and_then(|cert| cert.verify_is_valid_for_subject_name(&name))
@@ -88,14 +102,19 @@ impl Bundle {
             .map_err(|_| io::Error::other("无法读取证书私钥"))?;
         let key = CertifiedKey::from_der(chain, private, &rustls::crypto::ring::default_provider())
             .map_err(|_| io::Error::other("证书与私钥不匹配"))?;
-        Ok(Loaded { id: self.id, expires: self.expires, key: Arc::new(key) })
+        Ok(Loaded {
+            id: self.id,
+            expires: self.expires,
+            key: Arc::new(key),
+        })
     }
 }
 
 impl Certificates {
     pub fn new(root: PathBuf, sites: Arc<Sites>) -> Self {
         Self {
-            root, sites,
+            root,
+            sites,
             keys: RwLock::new(HashMap::new()),
             challenges: RwLock::new(HashMap::new()),
             listening: false.into(),
@@ -120,7 +139,9 @@ impl Certificates {
                     bundle.parse()
                 };
                 match read() {
-                    Ok(cert) => { keys.insert(domain, cert); }
+                    Ok(cert) => {
+                        keys.insert(domain, cert);
+                    }
                     Err(error) => eprintln!("跳过 {domain} 证书：{error}"),
                 }
             }
@@ -155,26 +176,48 @@ impl Certificates {
     pub fn answer(&self, domain: &str, token: &str) -> Option<String> {
         let challenges = self.challenges.read().unwrap();
         let check = challenges.get(domain)?;
-        (self.ready() && check.token == token && check.started.elapsed() < Duration::from_secs(600)
-            && self.sites.owns(domain, check.id)).then(|| check.value.clone())
+        (self.ready()
+            && check.token == token
+            && check.started.elapsed() < Duration::from_secs(600)
+            && self.sites.owns(domain, check.id))
+        .then(|| check.value.clone())
     }
 
     pub fn update(&self, action: Action) -> io::Result<()> {
         match action {
             Action::Status => {}
-            Action::Challenge { domain, id, token, value } => {
+            Action::Challenge {
+                domain,
+                id,
+                token,
+                value,
+            } => {
                 let mut checks = self.challenges.write().unwrap();
                 if value.is_empty() {
-                    if checks.get(&domain).is_some_and(|c| c.token == token && c.id == id) {
+                    if checks
+                        .get(&domain)
+                        .is_some_and(|c| c.token == token && c.id == id)
+                    {
                         checks.remove(&domain);
                     }
                 } else {
-                    if !self.ready() || !self.sites.owns(&domain, id) || token.is_empty()
-                        || !value.starts_with(&format!("{token}.")) {
+                    if !self.ready()
+                        || !self.sites.owns(&domain, id)
+                        || token.is_empty()
+                        || !value.starts_with(&format!("{token}."))
+                    {
                         return Err(io::Error::other("HTTPS 未就绪或域名验证信息无效"));
                     }
                     checks.retain(|_, c| c.started.elapsed() < Duration::from_secs(600));
-                    checks.insert(domain, Challenge { id, token, value, started: Instant::now() });
+                    checks.insert(
+                        domain,
+                        Challenge {
+                            id,
+                            token,
+                            value,
+                            started: Instant::now(),
+                        },
+                    );
                 }
             }
             Action::Install(bundle) => {

@@ -30,6 +30,7 @@ pub struct Web {
     pub backend: Client<HttpConnector, Incoming>,
     pub templates: std::path::PathBuf,
     pub sites: Arc<Sites>,
+    pub certificates: Arc<crate::ssl::Certificates>,
     pub access: Arc<Access>,
 }
 
@@ -38,12 +39,19 @@ impl Web {
         &self,
         request: Request<Incoming>,
         ip: IpAddr,
+        sni: Option<&str>,
     ) -> Result<Response<Body>, std::convert::Infallible> {
         let head = request.method() == Method::HEAD;
-        Ok(self.serve(request, head, ip).await)
+        Ok(self.serve(request, head, ip, sni).await)
     }
 
-    async fn serve(&self, request: Request<Incoming>, head: bool, ip: IpAddr) -> Response<Body> {
+    async fn serve(
+        &self,
+        request: Request<Incoming>,
+        head: bool,
+        ip: IpAddr,
+        sni: Option<&str>,
+    ) -> Response<Body> {
         let mut hosts = request.headers().get_all(header::HOST).iter();
         let authority = hosts
             .next()
@@ -61,6 +69,10 @@ impl Web {
         {
             return message(StatusCode::BAD_REQUEST, "请求域名格式不正确", head);
         }
+        let domain = authority.host().trim_end_matches('.').to_ascii_lowercase();
+        if sni.is_some_and(|name| name != domain || !self.certificates.ready()) {
+            return message(StatusCode::MISDIRECTED_REQUEST, "HTTPS 域名不匹配", head);
+        }
         // 健康检查允许直接访问公网机 IP。只读内存，不计入任何网站的访问明细或流量。
         if request.uri().path() == "/health" && (head || request.method() == Method::GET) {
             return match self.access.error() {
@@ -69,9 +81,41 @@ impl Web {
             };
         }
         let route = self.sites.route(authority.host());
+        // HTTP-01 必须先于跳转、后台转发和站点文件处理，验证请求不计入网站流量。
+        if head || request.method() == Method::GET {
+            if let Some(token) = request
+                .uri()
+                .path()
+                .strip_prefix("/.well-known/acme-challenge/")
+            {
+                return match self.certificates.answer(&domain, token) {
+                    Some(value) => Response::builder()
+                        .header(header::CONTENT_TYPE, "text/plain")
+                        .header(header::CONTENT_LENGTH, value.len())
+                        .body(if head {
+                            empty()
+                        } else {
+                            full(Bytes::from(value))
+                        })
+                        .unwrap(),
+                    None => message(StatusCode::NOT_FOUND, "验证文件不存在", head),
+                };
+            }
+            if sni.is_none() && self.certificates.redirect(&domain, &route) {
+                let target = request
+                    .uri()
+                    .path_and_query()
+                    .map_or("/", |part| part.as_str());
+                return Response::builder()
+                    .status(StatusCode::MOVED_PERMANENTLY)
+                    .header(header::LOCATION, format!("https://{domain}{target}"))
+                    .body(empty())
+                    .unwrap();
+            }
+        }
         if matches!(route, Route::Admin) {
             return match &self.admin {
-                Some(target) => self.proxy(request, target, head, ip).await,
+                Some(target) => self.proxy(request, target, head, ip, sni.is_some()).await,
                 None => message(StatusCode::NOT_FOUND, "网站不存在", head),
             };
         }
@@ -153,6 +197,7 @@ impl Web {
         target: &Authority,
         head: bool,
         ip: IpAddr,
+        secure: bool,
     ) -> Response<Body> {
         let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
         let Ok(uri) = hyper::Uri::builder()
@@ -168,6 +213,11 @@ impl Web {
         request
             .headers_mut()
             .insert("x-forwarded-for", ip.to_string().parse().unwrap());
+        let scheme = if secure { "https" } else { "http" };
+        request.headers_mut().insert(
+            "x-forwarded-proto",
+            header::HeaderValue::from_static(scheme),
+        );
         // Incoming 直接传给客户端，下载流同样按块回传，避免按整个上传文件分配内存。
         match self.backend.request(request).await {
             Ok(mut response) => {

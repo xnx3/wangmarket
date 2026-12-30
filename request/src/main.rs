@@ -2,6 +2,7 @@ mod access;
 mod config;
 mod origin;
 mod sites;
+mod ssl;
 mod storage;
 mod traffic;
 mod web;
@@ -25,6 +26,7 @@ use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
+use tokio_rustls::TlsAcceptor;
 
 const MAX_CONTROL_BYTES: u64 = 8 * 1024 * 1024;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(90);
@@ -39,6 +41,7 @@ struct SiteId {
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     System { system: sites::System },
+    Ssl { action: ssl::Action },
     Delete { site: SiteId },
     Sync { site: Site },
     Import { sites: Vec<Site> },
@@ -50,7 +53,14 @@ enum Command {
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum Reply {
-    Status { error: Option<String> },
+    Https {
+        ready: bool,
+        admin: Option<String>,
+        attachments: Option<String>,
+    },
+    Status {
+        error: Option<String>,
+    },
     Traffic(Vec<traffic::Usage>),
 }
 
@@ -60,6 +70,7 @@ fn main() {
             .enable_all()
             .build()
             .and_then(|runtime| runtime.block_on(serve())),
+        [group] if group == "ssl" => manage("ssl"),
         [group, operation] if group == "site" => manage(operation),
         [group, operation] if group == "storage" && operation == "list" => {
             let path = storage::path(&setting("WANGMARKET_SEO_STATE", "/mnt/wangmarket/data/sites.json"));
@@ -69,7 +80,7 @@ fn main() {
             send_command(Command::Traffic { date: args.first().cloned() })
         }
         _ => Err(io::Error::other(
-            "用法：site-request serve | site system | site delete | site sync | site import | site arrears | traffic list [YYYY-MM-DD] | storage list",
+            "用法：site-request serve | ssl | site system | site delete | site sync | site import | site arrears | traffic list [YYYY-MM-DD] | storage list",
         )),
     };
     if let Err(error) = result {
@@ -89,6 +100,7 @@ fn socket_path() -> PathBuf {
 fn manage(operation: &str) -> io::Result<()> {
     let input = read_control(std::io::stdin().lock())?;
     let command = match operation {
+        "ssl" => Command::Ssl { action: serde_json::from_slice(&input)? },
         "system" => Command::System {
             system: serde_json::from_slice(&input)?,
         },
@@ -122,6 +134,10 @@ fn send_command(command: Command) -> io::Result<()> {
     socket.shutdown(std::net::Shutdown::Write)?;
     // 上千个站点的查询结果可能超过原状态回复的 64 KiB，按完整 JSON 读取。
     match serde_json::from_reader(BufReader::new(socket))? {
+        status @ Reply::Https { .. } => {
+            serde_json::to_writer(std::io::stdout().lock(), &status)?;
+            Ok(())
+        }
         Reply::Status { error: Some(error) } => Err(io::Error::other(error)),
         Reply::Status { error: None } => Ok(()),
         Reply::Traffic(rows) => {
@@ -177,10 +193,14 @@ async fn serve() -> io::Result<()> {
     let web = Arc::new(web::Web {
         origin: origin::Origin::new()?,
         templates: root_path.with_file_name("websiteTemplate"),
-        root: File::open(root_path)?,
+        root: File::open(&root_path)?,
         admin: config.admin,
         backend: hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
             .build_http(),
+        certificates: Arc::new(ssl::Certificates::new(
+            root_path.with_file_name("ssl"),
+            sites.clone(),
+        )),
         sites: Arc::clone(&sites),
         access: access::Access::start(logs, config.retention),
     });
@@ -191,21 +211,26 @@ async fn serve() -> io::Result<()> {
     storage::start(web.root.try_clone()?, storage_path)?;
     eprintln!("网站访问服务已启动：{address}");
     let connections = Arc::new(Semaphore::new(4096));
-    tokio::spawn(control_loop(
-        control,
-        sites,
-        Arc::clone(&web.access.traffic),
-    ));
+    tokio::spawn(control_loop(control, web.clone(), connections.clone()));
+    tokio::select! {
+        _ = terminate.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+        _ = accept_loop(listener, web, connections, None) => Ok(()),
+    }
+}
+
+/// 两个入口共用连接额度和 HTTP 处理器，握手单独限时。
+async fn accept_loop(
+    listener: TcpListener,
+    web: Arc<web::Web>,
+    connections: Arc<Semaphore>,
+    tls: Option<TlsAcceptor>,
+) {
     loop {
-        let accepted = tokio::select! {
-            _ = terminate.recv() => return Ok(()),
-            _ = interrupt.recv() => return Ok(()),
-            result = listener.accept() => result,
-        };
-        let (socket, peer) = match accepted {
+        let (socket, peer) = match listener.accept().await {
             Ok(connection) => connection,
             Err(error) => {
-                eprintln!("接收 HTTP 连接失败：{error}");
+                eprintln!("接收网站连接失败：{error}");
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 continue;
             }
@@ -213,21 +238,88 @@ async fn serve() -> io::Result<()> {
         let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
             continue;
         };
-        let web = Arc::clone(&web);
+        let web = web.clone();
+        let tls = tls.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let handler = service_fn(move |request| {
-                let web = Arc::clone(&web);
-                async move { web.respond(request, peer.ip()).await }
-            });
-            let connection = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(10))
-                .max_buf_size(32 * 1024)
-                .serve_connection(TokioIo::new(socket), handler);
-            // 给长期空闲或阻塞的连接设置总时限，避免长期占用文件和连接名额。
-            let _ = timeout(Duration::from_secs(900), connection).await;
+            if let Some(tls) = tls {
+                if let Ok(Ok(stream)) = timeout(Duration::from_secs(10), tls.accept(socket)).await {
+                    let name = stream
+                        .get_ref()
+                        .1
+                        .server_name()
+                        .and_then(sites::normalize_domain);
+                    if let Some(name) = name {
+                        serve_http(stream, web, peer.ip(), Some(name)).await;
+                    }
+                }
+            } else {
+                serve_http(socket, web, peer.ip(), None).await;
+            }
         });
+    }
+}
+
+async fn serve_http<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    stream: S,
+    web: Arc<web::Web>,
+    ip: std::net::IpAddr,
+    sni: Option<String>,
+) {
+    let handler = service_fn(move |request| {
+        let web = web.clone();
+        let sni = sni.clone();
+        async move { web.respond(request, ip, sni.as_deref()).await }
+    });
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(10))
+        .max_buf_size(32 * 1024)
+        .serve_connection(TokioIo::new(stream), handler);
+    let _ = timeout(Duration::from_secs(900), connection).await;
+}
+
+/// 只有系统同步和 Java 的定时状态查询能触发重试。443 失败不影响 HTTP 和站点同步。
+fn configure_tls(
+    web: &Arc<web::Web>,
+    connections: &Arc<Semaphore>,
+    task: &mut Option<tokio::task::JoinHandle<()>>,
+) {
+    use std::sync::atomic::Ordering;
+    if !web.sites.system_settings().https {
+        web.certificates.listening.store(false, Ordering::Release);
+        if let Some(old) = task.take() {
+            old.abort();
+        }
+        return;
+    }
+    if task.is_some() {
+        return;
+    }
+    let start = || -> io::Result<_> {
+        let address =
+            env::var("WANGMARKET_SEO_TLS_LISTEN").unwrap_or_else(|_| "0.0.0.0:443".into());
+        let listener = std::net::TcpListener::bind(address)?;
+        listener.set_nonblocking(true)?;
+        let listener = TcpListener::from_std(listener)?;
+        web.certificates.restore()?;
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_cert_resolver(web.certificates.clone());
+        let tls = TlsAcceptor::from(Arc::new(config));
+        Ok(tokio::spawn(accept_loop(
+            listener,
+            web.clone(),
+            connections.clone(),
+            Some(tls),
+        )))
+    };
+    match start() {
+        Ok(handle) => {
+            *task = Some(handle);
+            web.certificates.listening.store(true, Ordering::Release);
+        }
+        Err(error) => eprintln!("HTTPS 启动失败，继续提供 HTTP：{error}"),
     }
 }
 
@@ -251,11 +343,13 @@ fn bind_control(path: &Path) -> io::Result<(UnixListener, File)> {
     Ok((listener, lock))
 }
 
-async fn control_loop(listener: UnixListener, sites: Arc<Sites>, traffic: Arc<traffic::Traffic>) {
+async fn control_loop(listener: UnixListener, web: Arc<web::Web>, connections: Arc<Semaphore>) {
+    let mut tls = None;
+    configure_tls(&web, &connections, &mut tls);
     loop {
         match listener.accept().await {
             Ok((mut socket, _)) => {
-                let reply = handle_control(&mut socket, Arc::clone(&sites), Arc::clone(&traffic))
+                let reply = handle_control(&mut socket, &web, &connections, &mut tls)
                     .await
                     .unwrap_or_else(|error| Reply::Status {
                         error: Some(error.to_string()),
@@ -274,8 +368,9 @@ async fn control_loop(listener: UnixListener, sites: Arc<Sites>, traffic: Arc<tr
 
 async fn handle_control(
     socket: &mut UnixStream,
-    sites: Arc<Sites>,
-    traffic: Arc<traffic::Traffic>,
+    web: &Arc<web::Web>,
+    connections: &Arc<Semaphore>,
+    tls: &mut Option<tokio::task::JoinHandle<()>>,
 ) -> io::Result<Reply> {
     let mut bytes = Vec::new();
     timeout(
@@ -285,9 +380,26 @@ async fn handle_control(
     .await??;
     limit_control(&bytes)?;
     let command = serde_json::from_slice(&bytes)?;
-    tokio::task::spawn_blocking(move || {
+    let refresh = matches!(
+        command,
+        Command::System { .. }
+            | Command::Ssl {
+                action: ssl::Action::Status
+            }
+    );
+    let status = matches!(
+        command,
+        Command::Ssl {
+            action: ssl::Action::Status
+        }
+    );
+    let sites = web.sites.clone();
+    let traffic = web.access.traffic.clone();
+    let certificates = web.certificates.clone();
+    let reply = tokio::task::spawn_blocking(move || {
         match command {
             Command::System { system } => sites.system(system)?,
+            Command::Ssl { action } => certificates.update(action)?,
             Command::Delete { site } => sites.delete(site.id)?,
             Command::Sync { site } => sites.apply(vec![site], false)?,
             Command::Import { sites: records } => sites.apply(records, true)?,
@@ -311,5 +423,17 @@ async fn handle_control(
         }
         Ok(Reply::Status { error: None })
     })
-    .await?
+    .await??;
+    if refresh {
+        configure_tls(web, connections, tls);
+    }
+    if status {
+        let system = web.sites.system_settings();
+        return Ok(Reply::Https {
+            ready: web.certificates.ready(),
+            admin: web.admin.as_ref().and(system.admin),
+            attachments: system.attachments,
+        });
+    }
+    Ok(reply)
 }
