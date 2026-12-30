@@ -228,7 +228,13 @@ public class SeoDomainBinding {
 	 * 这里构造的对象只用于生成同步数据，不加入持久化会话。
 	 */
 	public List<Site> readSites() {
-		return jdbcTemplate.query("SELECT id, domain, bind_domain, state, expiretime FROM site", (row, index) -> {
+		return readSites(null);
+	}
+
+	/** 证书任务可在签发前按编号复核归属，不逐站加载关联实体。 */
+	public List<Site> readSites(Integer siteId) {
+		String query = "SELECT id, domain, bind_domain, state, expiretime FROM site";
+		return jdbcTemplate.query(siteId == null ? query : query + " WHERE id = ?", (row, index) -> {
 			Site site = new Site();
 			site.setId(row.getInt("id"));
 			site.setDomain(row.getString("domain"));
@@ -236,7 +242,7 @@ public class SeoDomainBinding {
 			site.setState(row.getShort("state"));
 			site.setExpiretime(row.getInt("expiretime"));
 			return site;
-		});
+		}, siteId == null ? new Object[0] : new Object[] {siteId});
 	}
 
 	/** 启动时批量读取可选插件的附加域名，避免逐站查询。 */
@@ -292,7 +298,8 @@ public class SeoDomainBinding {
 		for (Integer id : changed) {
 			rows.add("[" + id + "," + overdrawn.contains(id) + "]");
 		}
-		return send("arrears", rows.toString(), "同步网站欠费状态", SeoDomainBinding::execute);
+		BaseVO result = send("arrears", rows.toString(), "同步网站欠费状态", SeoDomainBinding::execute);
+		return notifyDomains(result, changed.size() == 1 ? changed.iterator().next() : null);
 	}
 
 	BaseVO syncAll(List<Site> sites, Map<Integer, List<String>> aliases, String assigned, RemoteCommand remote) {
