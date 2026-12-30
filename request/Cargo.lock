@@ -550,10 +550,12 @@ dependencies = [
  "percent-encoding",
  "rustix",
  "rustls",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
 ]
 
