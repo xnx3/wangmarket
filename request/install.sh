@@ -78,7 +78,7 @@ fi
 exec 9>/run/site-request-install.lock
 flock -n 9 || fail "另一项安装正在进行"
 [ ! -e "$program" ] && [ ! -e "$unit" ] || fail "服务已存在，请重新测试连接"
-for path in /mnt/wangmarket /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/wangmarket/websiteTemplate "$config" "$starter" "$program" "$unit"; do
+for path in /mnt/wangmarket /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/wangmarket/websiteTemplate /mnt/wangmarket/ssl "$config" "$starter" "$program" "$unit"; do
     [ ! -L "$path" ] || fail "安装路径不能是符号链接：$path"
 done
 if ! id "$account" >/dev/null 2>&1; then
@@ -87,6 +87,10 @@ fi
 [ "$(id -u "$account")" != 0 ] || fail "访问服务需要独立的普通系统账号"
 # 程序目录由 root 管理。访问账号只在站点目录、状态目录和日志目录中写入。
 install -d -o root -g root -m 0755 /mnt/wangmarket
+# 证书与私钥独立于公开站点目录，只有网站访问账号能够读取。
+if [ ! -d /mnt/wangmarket/ssl ]; then
+    install -d -o "$account" -g "$account" -m 0700 /mnt/wangmarket/ssl
+fi
 for path in /mnt/wangmarket/site /mnt/wangmarket/data /mnt/wangmarket/logs /mnt/wangmarket/websiteTemplate; do
     [ ! -e "$path" ] || [ -d "$path" ] || fail "$path 必须是目录"
     if [ ! -d "$path" ]; then
