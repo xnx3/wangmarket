@@ -13,6 +13,7 @@ import org.springframework.web.util.HtmlUtils;
 import com.xnx3.BaseVO;
 import com.xnx3.FileUtil;
 import com.xnx3.j2ee.dao.SqlDAO;
+import com.xnx3.wangmarket.admin.util.EditorAttachment;
 import com.xnx3.wangmarket.admin.util.SessionUtil;
 import com.xnx3.j2ee.util.AttachmentUtil;
 import com.xnx3.j2ee.util.ConsoleUtil;
@@ -361,8 +362,8 @@ public class NewsServiceImpl implements NewsService {
 			
 			//v4.6增加 ，自定义扩展
 			NewsDataBean newsDataBean = new NewsDataBean(newsData);
-//			GenerateHTML gh = new GenerateHTML(site);
-//			n.setNewsText(gh.restoreNewsText(newsData.getText()));
+			// 输入模型和默认表单共用这份编辑副本，避免预览地址写回原新闻实体。
+			newsDataBean.text = EditorAttachment.content(site, newsDataBean.getText(), true);
 			model.addAttribute("text", newsDataBean.getText());
 			JSONObject json = newsDataBean.getExtendJson();
 			if(json != null){
@@ -444,7 +445,7 @@ public class NewsServiceImpl implements NewsService {
 
 	public String setText(String text, Site site) {
 		GenerateHTML gh = new GenerateHTML(site);
-		return gh.restoreNewsText(text);
+		return gh.restoreNewsText(EditorAttachment.content(site, text, false));
 	}
 
 
