@@ -124,7 +124,14 @@ impl Certificates {
     /// 单个文件损坏或到期时只跳过该域名，其余站点照常启动。
     pub fn restore(&self) -> io::Result<()> {
         let mut keys = HashMap::new();
-        if self.root.exists() {
+        use std::os::unix::fs::DirBuilderExt;
+        if !self.root.try_exists()? {
+            fs::DirBuilder::new().mode(0o700).create(&self.root)?;
+        }
+        if !fs::symlink_metadata(&self.root)?.is_dir() {
+            return Err(io::Error::other("证书目录必须是真实目录"));
+        }
+        {
             for file in fs::read_dir(&self.root)? {
                 let file = file?;
                 let domain = file.file_name().to_string_lossy().into_owned();

@@ -189,6 +189,8 @@ async fn serve() -> io::Result<()> {
     }
     let (control, _instance_lock) = bind_control(&socket_path)?;
     let storage_path = storage::path(&state_path);
+    // 旧安装的服务账号已经能写入状态目录。只在启用 HTTPS 时创建私有子目录。
+    let ssl_path = state_path.with_file_name("ssl");
     let sites = Arc::new(Sites::load(state_path, config.origin)?);
     let web = Arc::new(web::Web {
         origin: origin::Origin::new()?,
@@ -198,7 +200,7 @@ async fn serve() -> io::Result<()> {
         backend: hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
             .build_http(),
         certificates: Arc::new(ssl::Certificates::new(
-            root_path.with_file_name("ssl"),
+            ssl_path,
             sites.clone(),
         )),
         sites: Arc::clone(&sites),
