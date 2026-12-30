@@ -59,7 +59,7 @@ pub fn normalize_domain(domain: &str) -> Option<String> {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct System {
-    /// ? Java ?????????????????????? HTTP ???
+    /// 随 Java 的系统入口同步，旧快照默认关闭 HTTPS。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub https: bool,
     pub admin: Option<String>,
@@ -250,7 +250,7 @@ impl Sites {
         self.registry.read().unwrap().system.clone()
     }
 
-    /// ?????????????????????????????????
+    /// 站点编号为零表示公共入口。按域名索引核对证书归属，解绑立即生效。
     pub fn owns(&self, domain: &str, id: u32) -> bool {
         let map = self.registry.read().unwrap();
         if id == 0 {
