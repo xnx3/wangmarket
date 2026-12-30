@@ -191,9 +191,7 @@ public class SslTask {
                 store.save(current);
             }
         }
-        for (SslCertificate added : wanted.values()) {
-            store.save(added);
-        }
+        store.add(wanted.values(), id == null);
     }
 
     private void detach(SslCertificate item, long now) throws Exception {

@@ -1,5 +1,6 @@
 package com.xnx3.wangmarket.plugin.ssl.service;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.xnx3.j2ee.util.SystemUtil;
@@ -109,17 +111,36 @@ public class SslStore {
                 ROW, now);
     }
 
-    void save(SslCertificate item) {
-        // 先查主键区分新增和更新，兼容 MySQL 返回实际变化行数以及 SQLite。
-        if (db.queryForList("SELECT domain FROM plugin_ssl WHERE domain=?", String.class, item.domain).isEmpty()) {
-            db.update("INSERT INTO plugin_ssl (domain,siteid,type,status,retrytime,applytime,expiretime,failcount,errorinfo)"
-                    + " VALUES (?,?,?,?,?,?,?,?,?)", item.domain, item.siteid, item.type, item.status,
-                    item.retrytime, item.applytime, item.expiretime, item.failcount, item.errorinfo);
-        } else {
-            db.update("UPDATE plugin_ssl SET siteid=?,type=?,status=?,retrytime=?,applytime=?,expiretime=?,"
-                    + "failcount=?,errorinfo=? WHERE domain=?", item.siteid, item.type, item.status, item.retrytime,
-                    item.applytime, item.expiretime, item.failcount, item.errorinfo, item.domain);
+    /** 全量对账已排除库中所有旧记录，首次启用时分批插入，避免每个域名单独查询和提交。 */
+    @Transactional
+    public void add(Collection<SslCertificate> items, boolean fullScan) {
+        if (items.isEmpty()) {
+            return;
         }
+        List<Object[]> rows = new java.util.ArrayList<>(Math.min(500, items.size()));
+        String insert = "INSERT INTO plugin_ssl (domain,siteid,type,status,retrytime,applytime,expiretime,failcount,errorinfo)"
+                + " VALUES (?,?,?,?,0,0,0,0,?)";
+        for (SslCertificate item : items) {
+            // 增量同步时新站可能先于旧站收到换绑事件，已有记录按新归属重新验证。
+            if (!fullScan && !db.queryForList("SELECT domain FROM plugin_ssl WHERE domain=?", String.class, item.domain).isEmpty()) {
+                save(item);
+                continue;
+            }
+            rows.add(new Object[]{item.domain, item.siteid, item.type, item.status, item.errorinfo});
+            if (rows.size() == 500) {
+                db.batchUpdate(insert, rows);
+                rows.clear();
+            }
+        }
+        if (!rows.isEmpty()) {
+            db.batchUpdate(insert, rows);
+        }
+    }
+
+    void save(SslCertificate item) {
+        db.update("UPDATE plugin_ssl SET siteid=?,type=?,status=?,retrytime=?,applytime=?,expiretime=?,"
+                + "failcount=?,errorinfo=? WHERE domain=?", item.siteid, item.type, item.status, item.retrytime,
+                item.applytime, item.expiretime, item.failcount, item.errorinfo, item.domain);
     }
 
     void forget(String domain) {
